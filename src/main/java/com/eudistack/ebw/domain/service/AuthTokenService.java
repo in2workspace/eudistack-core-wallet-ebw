@@ -119,9 +119,23 @@ public class AuthTokenService {
                                         e.getClass().getSimpleName());
                                 return Mono.empty();
                             })
+                            .then(endIfBoundToRevokedInstance(existing))
                             .then(touchPasskey(existing.getPasskeyId()))
                             .thenReturn(next.session());
                 });
+    }
+
+    /**
+     * A renewal that ran while the session's Wallet Instance was being revoked can leave its new token outside the
+     * revocation (EUD-15 FR-14, FR-16). Once both tokens are stored, a family that is not alive any more (bound to
+     * a revoked instance, or ended meanwhile) is ended for good and the renewal is rejected.
+     */
+    private Mono<Void> endIfBoundToRevokedInstance(RefreshToken existing) {
+        return refreshTokenRepository.findSessionState(existing.getSessionId())
+                .flatMap(state -> state.active()
+                        ? Mono.<Void>empty()
+                        : refreshTokenRepository.revokeBySessionId(existing.getSessionId())
+                                .then(Mono.<Void>error(new InvalidSessionException())));
     }
 
     /** Finds the refresh token of a raw cookie value. */

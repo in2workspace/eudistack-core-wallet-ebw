@@ -13,8 +13,6 @@ import com.eudistack.ebw.domain.spi.TransactionRunner;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
-import java.time.Duration;
-import java.time.Instant;
 import java.util.Map;
 
 /**
@@ -32,12 +30,6 @@ import java.util.Map;
 public class RegisterWalletInstanceWorkflow {
 
     static final int REGISTRATIONS_PER_HOUR = 20;
-    /**
-     * The first device of an account created this long ago at most is the first device of a new account and
-     * confirms the complete sign-up (FR-08). An account that existed before the Wallet Instances gets the
-     * new-device email for its first one instead.
-     */
-    static final Duration NEW_ACCOUNT_WINDOW = Duration.ofHours(24);
     private static final String RATE_KEY_PREFIX = "wallet-instance-registration:";
 
     private final WalletInstanceRepository instanceRepository;
@@ -93,7 +85,7 @@ public class RegisterWalletInstanceWorkflow {
                         .switchIfEmpty(Mono.error(new InvalidSessionException()))
                         .flatMap(user -> notices.deviceRegistered(new WalletInstanceNotices.Registration(user,
                                 registered.instance(),
-                                registered.firstInstance() && isNew(user.getCreatedAt()),
+                                registered.firstInstance(),
                                 registered.passkeyAdded())))
                         .thenReturn(registered.instance()));
     }
@@ -111,10 +103,6 @@ public class RegisterWalletInstanceWorkflow {
                                         session.userId(), Map.of("device_type", instance.deviceType().name(),
                                                 "session_id", session.sessionId().toString()))
                                 .thenReturn(new Registered(instance, previous == 0, passkeyAdded))));
-    }
-
-    private static boolean isNew(Instant accountCreatedAt) {
-        return accountCreatedAt != null && accountCreatedAt.isAfter(Instant.now().minus(NEW_ACCOUNT_WINDOW));
     }
 
     static DeviceType parseDeviceType(String raw) {

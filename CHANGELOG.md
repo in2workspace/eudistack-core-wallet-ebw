@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The inactivity revocation and "it was not me" read the revoked devices whole before ending their sessions on the same transaction connection.
 - The Wallet Instances API answers 401 `invalid_session` when the account is gone and keeps the status of framework errors (415, 405...) instead of 500.
 - The "Dispositivos" footer of the new-device and new-passkey emails only appears with its button (tenants with `ebw.wallet_url`).
+- A renewal that ran while its device was being revoked can no longer keep the session alive (EUD-15 FR-14, FR-16): a session whose device is revoked counts as ended even if a token of it escaped the revocation, and that renewal ends it and answers 401 `invalid_session`.
+- Revoking a device also checks in the database that it belongs to the account (SEC-01).
+- A device name with format characters (bidirectional overrides and isolates, zero-width characters) or line and paragraph separators is rejected, so it never looks different from what it is in the list, the revoke dialog or the emails (SEC-11).
+- The first device of an account always confirms the complete sign-up, as the design says (EUD-15 design §2.1), without the 24-hour window that sent the new-device email to an account created earlier.
+- The device tasks of the hourly housekeeping log only the class of an error, never its message (SEC-23).
 
 ### Removed (EUD-334)
 

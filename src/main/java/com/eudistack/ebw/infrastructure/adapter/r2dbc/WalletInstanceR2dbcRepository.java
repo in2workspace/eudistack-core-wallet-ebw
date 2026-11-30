@@ -46,7 +46,7 @@ public class WalletInstanceR2dbcRepository implements WalletInstanceRepository {
 
     private static final String REVOKE_SQL = "UPDATE wallet_instance"
             + " SET status = 'REVOKED', revoked_at = now(), revoked_by = :revokedBy"
-            + " WHERE id = :id AND status = 'ACTIVE'";
+            + " WHERE id = :id AND user_id = :userId AND status = 'ACTIVE'";
 
     private static final String REVOKE_BY_PASSKEY_SQL = "UPDATE wallet_instance"
             + " SET status = 'REVOKED', revoked_at = now(), revoked_by = :revokedBy"
@@ -126,8 +126,8 @@ public class WalletInstanceR2dbcRepository implements WalletInstanceRepository {
     }
 
     @Override
-    public Mono<Boolean> revokeIfActive(UUID id, RevokedBy revokedBy) {
-        return databaseClient.sql(REVOKE_SQL).bind(ID, id).bind(REVOKED_BY, revokedBy.name())
+    public Mono<Boolean> revokeIfActive(UUID id, UUID userId, RevokedBy revokedBy) {
+        return databaseClient.sql(REVOKE_SQL).bind(ID, id).bind(USER_ID, userId).bind(REVOKED_BY, revokedBy.name())
                 .fetch().rowsUpdated()
                 .map(rows -> rows > 0)
                 .defaultIfEmpty(false);

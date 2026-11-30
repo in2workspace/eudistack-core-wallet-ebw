@@ -117,13 +117,14 @@ public class WebAuthnHousekeepingJob {
         var notices = sendPendingPasskeyNotices.sendPending()
                 .doOnNext(sent -> log.debug("Sent {} deferred new passkey notices in tenant '{}'", sent, tenant))
                 .onErrorResume(e -> {
-                    log.warn("Deferred new passkey notices failed for tenant '{}': {}", tenant, e.getMessage());
+                    log.warn("Deferred new passkey notices failed for tenant '{}': {}", tenant, e.getClass().getSimpleName());
                     return Mono.just(0L);
                 });
         var inactive = revokeInactiveWalletInstances.revokeInactive()
                 .doOnNext(revoked -> log.debug("Revoked {} inactive wallet instances in tenant '{}'", revoked, tenant))
                 .onErrorResume(e -> {
-                    log.warn("Inactive wallet instance revocation failed for tenant '{}': {}", tenant, e.getMessage());
+                    log.warn("Inactive wallet instance revocation failed for tenant '{}': {}", tenant,
+                            e.getClass().getSimpleName());
                     return Mono.just(0L);
                 });
         return notices.then(inactive).then();

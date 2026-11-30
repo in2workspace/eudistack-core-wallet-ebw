@@ -46,8 +46,9 @@ public record WalletInstance(UUID id, UUID userId, String displayName, DeviceTyp
 
     /**
      * The name trimmed, or {@code null} when it is not valid: empty, longer than
-     * {@value #MAX_DISPLAY_NAME_LENGTH} characters, or with control characters (it is shown in emails and
-     * screens).
+     * {@value #MAX_DISPLAY_NAME_LENGTH} characters, or with control, format (bidirectional overrides and isolates,
+     * zero-width characters) or line and paragraph separator characters: it is shown in the list, in the revoke
+     * dialog and in emails, and must look like what it is (SEC-11).
      */
     public static String normalizeDisplayName(String raw) {
         if (raw == null) {
@@ -57,6 +58,14 @@ public record WalletInstance(UUID id, UUID userId, String displayName, DeviceTyp
         if (name.isEmpty() || name.codePointCount(0, name.length()) > MAX_DISPLAY_NAME_LENGTH) {
             return null;
         }
-        return name.codePoints().anyMatch(Character::isISOControl) ? null : name;
+        return name.codePoints().anyMatch(WalletInstance::isHiddenOrControl) ? null : name;
+    }
+
+    private static boolean isHiddenOrControl(int codePoint) {
+        if (Character.isISOControl(codePoint)) {
+            return true;
+        }
+        int type = Character.getType(codePoint);
+        return type == Character.FORMAT || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR;
     }
 }

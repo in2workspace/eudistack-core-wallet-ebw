@@ -144,6 +144,35 @@ class WalletInstanceIT extends IntegrationTestBase {
     }
 
     @Test
+    void secondPasskeyWithoutDevice_sessionEnds_theHousekeepingSendsTheNewPasskeyEmailOnce() {
+        // EUD-8 FR-10, AD-11: the session that added the passkey ends without registering or binding a device.
+        // The step of the hourly housekeeping, run for the test tenant (it is not in public.tenant_registry here).
+        var email = email("deferred");
+        var client = authClient();
+        var first = client.signUp(email, new SoftwareAuthenticator(TEST_ORIGIN)).accessToken();
+        register(first, "Mac · Chrome", "desktop", "es").expectStatus().isCreated();
+        var second = client.signUp(email, new SoftwareAuthenticator(TEST_ORIGIN));
+        var pendingMark = "SELECT count(*) AS n FROM refresh_token t JOIN wallet_user u ON u.id = t.user_id"
+                + " WHERE u.email = '" + email + "' AND t.passkey_notice_pending";
+        assertThat(query(pendingMark).getFirst().get("n")).isNotEqualTo(0L);
+
+        client.endSessionSpec("current", second.accessToken(), true).expectStatus().isNoContent();
+        sendPendingNotices();
+
+        verify(emailSender).sendNewPasskeyNotice(eq(email), any(), any());
+        assertThat(query(pendingMark).getFirst()).containsEntry("n", 0L);
+
+        sendPendingNotices();
+        verify(emailSender).sendNewPasskeyNotice(eq(email), any(), any());
+    }
+
+    private void sendPendingNotices() {
+        pendingPasskeyNotices.sendPending()
+                .contextWrite(ctx -> ctx.put(com.eudistack.ebw.domain.model.ReactorContextKeys.TENANT_DOMAIN, TEST_TENANT))
+                .block();
+    }
+
+    @Test
     void bind_rememberedDevice_bindsSilentlyAndTheListShowsItCurrentFirst() {
         // AC-05, AC-11
         var email = email("bind");
@@ -204,6 +233,29 @@ class WalletInstanceIT extends IntegrationTestBase {
         var back = client.signIn(lostAuthenticator).accessToken();
         bind(back, lostDevice).expectStatus().isEqualTo(410).expectBody().jsonPath("$.type")
                 .isEqualTo("instance_revoked");
+    }
+
+    @Test
+    void revokedDevice_withATokenLeftOutOfTheRevocation_isEndedAndCannotRenew() {
+        // AC-14, AC-16: a renewal committed while the device was being revoked left a live token in its family
+        var session = authClient().signUp(email("race"), new SoftwareAuthenticator(TEST_ORIGIN));
+        var device = registerDevice(session.accessToken(), "Lost phone");
+        var sessionId = (UUID) query("SELECT session_id FROM refresh_token WHERE wallet_instance_id = '" + device
+                + "' LIMIT 1").getFirst().get("session_id");
+        // The state the race leaves: the instance revoked and a token of its family still unrevoked
+        sql("UPDATE wallet_instance SET status = 'REVOKED', revoked_at = now(), revoked_by = 'HOLDER'"
+                + " WHERE id = '" + device + "'");
+        assertThat(query("SELECT count(*) AS n FROM refresh_token WHERE session_id = '" + sessionId
+                + "' AND NOT revoked").getFirst()).containsEntry("n", 1L);
+
+        var state = refreshTokenRepository.findSessionState(sessionId)
+                .contextWrite(ctx -> ctx.put(com.eudistack.ebw.domain.model.ReactorContextKeys.TENANT_DOMAIN, TEST_TENANT))
+                .block();
+        assertThat(state).isEqualTo(com.eudistack.ebw.domain.model.SessionState.ENDED);
+
+        authClient().refreshSpec(session.refreshToken(), true).expectStatus().isUnauthorized();
+        assertThat(query("SELECT count(*) AS n FROM refresh_token WHERE session_id = '" + sessionId
+                + "' AND NOT revoked").getFirst()).containsEntry("n", 0L);
     }
 
     @Test
@@ -274,4 +326,10 @@ class WalletInstanceIT extends IntegrationTestBase {
 
     @org.springframework.beans.factory.annotation.Autowired
     private com.eudistack.ebw.application.workflow.RevokeInactiveWalletInstancesWorkflow inactivity;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.eudistack.ebw.domain.repository.RefreshTokenRepository refreshTokenRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.eudistack.ebw.application.workflow.SendPendingPasskeyNoticesWorkflow pendingPasskeyNotices;
 }

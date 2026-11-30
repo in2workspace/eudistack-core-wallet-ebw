@@ -113,13 +113,13 @@ class RegisterWalletInstanceWorkflowTest {
     }
 
     @Test
-    void register_firstInstanceOfAFreshAccount_isTheFirstDeviceOfANewAccount() {
+    void register_firstInstanceOfAFreshAccount_confirmsTheCompleteSignUp() {
         // FR-08: the email confirms the complete sign-up
         StepVerifier.create(register("Mac · Chrome", "desktop")).expectNextCount(1).verifyComplete();
 
         var registration = ArgumentCaptor.forClass(WalletInstanceNotices.Registration.class);
         verify(notices).deviceRegistered(registration.capture());
-        assertThat(registration.getValue().firstOfNewAccount()).isTrue();
+        assertThat(registration.getValue().firstInstanceOfAccount()).isTrue();
         assertThat(registration.getValue().passkeyAdded()).isFalse();
     }
 
@@ -131,12 +131,12 @@ class RegisterWalletInstanceWorkflowTest {
 
         var registration = ArgumentCaptor.forClass(WalletInstanceNotices.Registration.class);
         verify(notices).deviceRegistered(registration.capture());
-        assertThat(registration.getValue().firstOfNewAccount()).isFalse();
+        assertThat(registration.getValue().firstInstanceOfAccount()).isFalse();
     }
 
     @Test
-    void register_firstInstanceOfAnOldAccount_isANewDevice() {
-        // An account from before the Wallet Instances: its first device is not a new sign-up
+    void register_firstInstanceOfAnOldAccount_alsoConfirmsTheCompleteSignUp() {
+        // EUD-15 design §2.1: the first instance of the account, whenever the account was created
         var old = new WalletUser(user.getId(), user.getEmail(), new byte[32], Instant.now().minus(Duration.ofDays(30)),
                 Instant.now(), null);
         when(userRepository.findById(user.getId())).thenReturn(Mono.just(old));
@@ -145,7 +145,7 @@ class RegisterWalletInstanceWorkflowTest {
 
         var registration = ArgumentCaptor.forClass(WalletInstanceNotices.Registration.class);
         verify(notices).deviceRegistered(registration.capture());
-        assertThat(registration.getValue().firstOfNewAccount()).isFalse();
+        assertThat(registration.getValue().firstInstanceOfAccount()).isTrue();
     }
 
     @Test

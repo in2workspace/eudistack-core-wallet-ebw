@@ -40,7 +40,7 @@ public class WalletInstanceRevoker {
      * @param current whether it is the instance of the session that asks for it (trace)
      */
     public Mono<List<UUID>> revoke(WalletInstance instance, RevokedBy revokedBy, UUID actorId, boolean current) {
-        return instanceRepository.revokeIfActive(instance.id(), revokedBy)
+        return instanceRepository.revokeIfActive(instance.id(), instance.userId(), revokedBy)
                 .flatMap(revoked -> Boolean.TRUE.equals(revoked)
                         ? endSessions(instance.id(), instance.userId(), revokedBy, actorId, current)
                         : Mono.just(List.<UUID>of()));

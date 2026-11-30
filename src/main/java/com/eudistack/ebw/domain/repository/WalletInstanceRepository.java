@@ -31,10 +31,10 @@ public interface WalletInstanceRepository {
     Mono<WalletInstance> renameIfActive(UUID id, UUID userId, String displayName);
 
     /**
-     * Marks an active instance revoked. Emits {@code true} only for the call that revoked it, so a concurrent
-     * revocation is traced once.
+     * Marks an active instance of the account revoked. Emits {@code true} only for the call that revoked it, so a
+     * concurrent revocation is traced once; another account's instance is never touched (SEC-01).
      */
-    Mono<Boolean> revokeIfActive(UUID id, WalletInstance.RevokedBy revokedBy);
+    Mono<Boolean> revokeIfActive(UUID id, UUID userId, WalletInstance.RevokedBy revokedBy);
 
     /** Revokes the active instances registered with that passkey ("it was not me"). Emits their ids. */
     Flux<UUID> revokeActiveByRegisteredPasskey(UUID passkeyId, WalletInstance.RevokedBy revokedBy);

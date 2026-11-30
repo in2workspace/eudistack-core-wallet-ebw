@@ -48,6 +48,36 @@ class ActiveSessionCheckerTest {
         nanos.addAndGet(time.toNanos());
     }
 
+    private Mono<SessionState> state(UUID session) {
+        return checker.state(session).contextWrite(ctx -> ctx.put(ReactorContextKeys.TENANT_DOMAIN, TENANT));
+    }
+
+    @Test
+    void state_liveSessionWithoutInstance_isNotCached() {
+        // Arrange: it is about to be bound, maybe on another replica (EUD-15 AD-2)
+        var withoutInstance = new SessionState(true, null);
+        when(authTokenService.sessionState(sessionId)).thenReturn(Mono.just(withoutInstance));
+
+        // Act & Assert
+        StepVerifier.create(state(sessionId)).expectNext(withoutInstance).verifyComplete();
+        StepVerifier.create(state(sessionId)).expectNext(withoutInstance).verifyComplete();
+        verify(authTokenService, times(2)).sessionState(sessionId);
+    }
+
+    @Test
+    void state_sessionBoundToActiveInstance_isCachedWithItsInstance() {
+        // Arrange
+        when(authTokenService.sessionState(sessionId)).thenReturn(Mono.just(ALIVE));
+
+        // Act & Assert
+        StepVerifier.create(state(sessionId)).expectNext(ALIVE).verifyComplete();
+        StepVerifier.create(state(sessionId))
+                .assertNext(cached -> org.assertj.core.api.Assertions.assertThat(cached.walletInstanceId())
+                        .isEqualTo(ALIVE.walletInstanceId()))
+                .verifyComplete();
+        verify(authTokenService, times(1)).sessionState(sessionId);
+    }
+
     @Test
     void isActive_firstCall_asksTheServiceAndEmitsItsAnswer() {
         // Arrange

@@ -45,15 +45,22 @@ public class RefreshTokenR2dbcRepository implements RefreshTokenRepository {
      * Alive (a token that can renew it) and the active instance the family is bound to. The binding is read from
      * the most recent token of the family that carries one, so a token a concurrent rotation stored without it
      * does not hide it (EUD-15 AD-2); every token of a family carries the same instance (see BIND_SESSION_SQL).
+     * A family whose binding points to a revoked instance is ended even if a token of it is still unrevoked: a
+     * rotation that committed while the revocation was running can leave one outside the revocation's snapshot
+     * (FR-14, FR-16).
      */
     static final String SESSION_STATE_SQL = """
+            WITH bound AS (
+                SELECT wi.id, wi.status FROM refresh_token t
+                  JOIN wallet_instance wi ON wi.id = t.wallet_instance_id
+                 WHERE t.session_id = :sessionId
+                 ORDER BY t.created_at DESC
+                 LIMIT 1
+            )
             SELECT EXISTS (SELECT 1 FROM refresh_token a
-                            WHERE a.session_id = :sessionId AND a.revoked = false AND a.expires_at > now()) AS active,
-                   (SELECT wi.id FROM refresh_token t
-                      JOIN wallet_instance wi ON wi.id = t.wallet_instance_id
-                     WHERE t.session_id = :sessionId AND wi.status = 'ACTIVE'
-                     ORDER BY t.created_at DESC
-                     LIMIT 1) AS wallet_instance_id
+                            WHERE a.session_id = :sessionId AND a.revoked = false AND a.expires_at > now())
+                   AND NOT EXISTS (SELECT 1 FROM bound WHERE bound.status = 'REVOKED') AS active,
+                   (SELECT bound.id FROM bound WHERE bound.status = 'ACTIVE') AS wallet_instance_id
             """;
 
     /**

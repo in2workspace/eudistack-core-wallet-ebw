@@ -30,7 +30,7 @@ public class WalletInstanceNotices {
     static final Duration NOTICE_TIMEOUT = Duration.ofSeconds(5);
 
     /** What the registration of a device knows when it sends its email. */
-    public record Registration(WalletUser user, WalletInstance instance, boolean firstOfNewAccount,
+    public record Registration(WalletUser user, WalletInstance instance, boolean firstInstanceOfAccount,
                                boolean passkeyAdded) {}
 
     private final EmailSender emailSender;
@@ -94,7 +94,7 @@ public class WalletInstanceNotices {
         return emailLocales.ofHolder(user).flatMap(locale -> {
             // The complete sign-up email says nothing of a passkey: if the session added one to an account that
             // already had another, the new-device email goes instead, so that notice is never lost (EUD-8 FR-10).
-            if (registration.firstOfNewAccount() && !registration.passkeyAdded()) {
+            if (registration.firstInstanceOfAccount() && !registration.passkeyAdded()) {
                 return emailSender.sendAccountCompleteNotice(user.getEmail(),
                         new AccountCompleteNotice(instance.createdAt(), instance.displayName()), locale);
             }

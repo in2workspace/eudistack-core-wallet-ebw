@@ -130,7 +130,7 @@ class ManageWalletInstancesWorkflowTest {
         var other = instance("Mac · Chrome", null);
         var endedSession = UUID.randomUUID();
         when(instanceRepository.findByIdAndUserId(other.id(), userId)).thenReturn(Mono.just(other));
-        when(instanceRepository.revokeIfActive(other.id(), RevokedBy.HOLDER)).thenReturn(Mono.just(true));
+        when(instanceRepository.revokeIfActive(other.id(), other.userId(), RevokedBy.HOLDER)).thenReturn(Mono.just(true));
         when(refreshTokenRepository.revokeByWalletInstanceId(other.id())).thenReturn(Flux.just(endedSession));
 
         StepVerifier.create(new RevokeWalletInstanceWorkflow(instanceRepository, revoker, transactionRunner)
@@ -149,7 +149,7 @@ class ManageWalletInstancesWorkflowTest {
     void revoke_currentDevice_tracesItAsTheCurrentOne() {
         var current = instance("iPhone · Safari", null);
         when(instanceRepository.findByIdAndUserId(current.id(), userId)).thenReturn(Mono.just(current));
-        when(instanceRepository.revokeIfActive(current.id(), RevokedBy.HOLDER)).thenReturn(Mono.just(true));
+        when(instanceRepository.revokeIfActive(current.id(), current.userId(), RevokedBy.HOLDER)).thenReturn(Mono.just(true));
         when(refreshTokenRepository.revokeByWalletInstanceId(current.id())).thenReturn(Flux.empty());
 
         StepVerifier.create(new RevokeWalletInstanceWorkflow(instanceRepository, revoker, transactionRunner)
@@ -174,7 +174,7 @@ class ManageWalletInstancesWorkflowTest {
                 .expectNext(List.of())
                 .verifyComplete();
 
-        verify(instanceRepository, never()).revokeIfActive(any(), any());
+        verify(instanceRepository, never()).revokeIfActive(any(), any(), any());
         verify(refreshTokenRepository, never()).revokeByWalletInstanceId(any());
     }
 
@@ -189,14 +189,14 @@ class ManageWalletInstancesWorkflowTest {
                 .expectError(WalletInstanceNotFoundException.class)
                 .verify();
 
-        verify(instanceRepository, never()).revokeIfActive(any(), any());
+        verify(instanceRepository, never()).revokeIfActive(any(), any(), any());
     }
 
     @Test
     void revoke_concurrentRevocationWon_endsNothingTwice() {
         var other = instance("Mac · Chrome", null);
         when(instanceRepository.findByIdAndUserId(other.id(), userId)).thenReturn(Mono.just(other));
-        when(instanceRepository.revokeIfActive(other.id(), RevokedBy.HOLDER)).thenReturn(Mono.just(false));
+        when(instanceRepository.revokeIfActive(other.id(), other.userId(), RevokedBy.HOLDER)).thenReturn(Mono.just(false));
 
         StepVerifier.create(new RevokeWalletInstanceWorkflow(instanceRepository, revoker, transactionRunner)
                         .revoke(session(null), other.id()))
