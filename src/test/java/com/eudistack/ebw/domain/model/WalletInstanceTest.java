@@ -35,8 +35,8 @@ class WalletInstanceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"Mac‮gnp.exe", "Mac ⁦Chrome⁩", "Mac​Chrome", "Mac‍Chrome",
-            "Mac Chrome", "Mac Chrome", "﻿Mac"})
+    @ValueSource(strings = {"Mac\u202Egnp.exe", "Mac \u2066Chrome\u2069", "Mac\u200BChrome", "Mac\u200DChrome",
+            "Mac\u2028Chrome", "Mac\u2029Chrome", "\uFEFFMac"})
     void normalizeDisplayName_withFormatOrSeparatorCharacters_isInvalid(String name) {
         // SEC-11: bidirectional overrides and isolates, zero-width characters, line and paragraph separators
         assertThat(WalletInstance.normalizeDisplayName(name)).isNull();

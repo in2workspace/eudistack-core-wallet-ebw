@@ -154,7 +154,7 @@ class WalletInstanceIT extends IntegrationTestBase {
         var second = client.signUp(email, new SoftwareAuthenticator(TEST_ORIGIN));
         var pendingMark = "SELECT count(*) AS n FROM refresh_token t JOIN wallet_user u ON u.id = t.user_id"
                 + " WHERE u.email = '" + email + "' AND t.passkey_notice_pending";
-        assertThat(query(pendingMark).getFirst().get("n")).isNotEqualTo(0L);
+        assertThat(query(pendingMark).getFirst()).doesNotContainEntry("n", 0L);
 
         client.endSessionSpec("current", second.accessToken(), true).expectStatus().isNoContent();
         sendPendingNotices();
