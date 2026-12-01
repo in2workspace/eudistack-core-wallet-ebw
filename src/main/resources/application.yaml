@@ -50,6 +50,8 @@ auditoria:
     enabled: ${AUDIT_PUBLISHER_ENABLED:false}
   dispatcher:
     enabled: ${AUDIT_DISPATCHER_ENABLED:false}
+  # DT-002 AD-12: with true, the service does not start on the no-op audit trail (true in DEV and STG)
+  required: ${AUDIT_REQUIRED:false}
 
 server:
   port: 8080

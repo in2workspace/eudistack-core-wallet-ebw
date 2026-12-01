@@ -14,8 +14,10 @@ permissions:
 
 jobs:
   release:
-    uses: in2workspace/eudistack-devops-workflows/.github/workflows/ecs-api-release.yml@1335d59e67ca288d91b407996a2e4bf5bb4b092b
+    uses: in2workspace/eudistack-devops-workflows/.github/workflows/ecs-api-release.yml@feature/EUD-390-audit-source-sets
     with:
+      # DT-002 AD-12: the image is built with the audit starter and checked before it is published
+      enable-audit: true
       project_name: 'eudistack'
       app_name: 'wallet-ebw'
       region_code: 'ew1'
