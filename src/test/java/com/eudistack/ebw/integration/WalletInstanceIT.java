@@ -228,6 +228,36 @@ class WalletInstanceIT extends IntegrationTestBase {
     }
 
     @Test
+    void register_sessionAlreadyBound_movesTheSessionToTheNewDeviceAndRevokingThePreviousOneDoesNotEndIt() {
+        // AC-08 (data of the Wallet App cleared: a new device, the previous one stays) and the contract of
+        // POST /wallet-instances: the session passes to the new instance, the previous one is not revoked
+        var client = authClient();
+        var session = client.signUp(email("rebind"), new SoftwareAuthenticator(TEST_ORIGIN));
+        var token = session.accessToken();
+        var previous = idOf(register(token, "Mac · Chrome", "desktop", "es").expectStatus().isCreated());
+
+        var current = idOf(register(token, "Mac · Chrome (2)", "desktop", "es").expectStatus().isCreated());
+
+        assertThat(query("SELECT status FROM wallet_instance WHERE id = '" + previous + "'").getFirst())
+                .containsEntry("status", "ACTIVE");
+        assertThat(list(token)).filteredOn(d -> Boolean.TRUE.equals(d.get("current")))
+                .extracting(d -> d.get("id")).containsExactly(current);
+        assertThat(query("SELECT count(*) AS n FROM refresh_token WHERE NOT revoked AND wallet_instance_id = '"
+                + previous + "'").getFirst()).containsEntry("n", 0L);
+        get("/api/v1/credentials", token).exchange().expectStatus().isOk();
+
+        webClient.delete().uri(INSTANCES + "/" + previous).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .exchange().expectStatus().isNoContent();
+
+        get("/api/v1/credentials", token).exchange().expectStatus().isOk();
+        assertThat(list(token)).extracting(d -> d.get("id")).containsExactly(current);
+        assertThat(query("SELECT count(*) AS n FROM refresh_token WHERE NOT revoked AND wallet_instance_id = '"
+                + current + "'").getFirst()).containsEntry("n", 1L);
+        var renewed = client.refresh(session.refreshToken()).accessToken();
+        get("/api/v1/credentials", renewed).exchange().expectStatus().isOk();
+    }
+
+    @Test
     void bind_deviceOfAnotherAccount_isNotFound() {
         // AC-06, AC-12
         var mine = authClient().signUp(email("a"), new SoftwareAuthenticator(TEST_ORIGIN)).accessToken();
