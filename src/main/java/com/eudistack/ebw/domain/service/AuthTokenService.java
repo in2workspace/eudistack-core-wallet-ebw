@@ -224,6 +224,11 @@ public class AuthTokenService {
         return refreshTokenRepository.markPasskeyNoticePending(sessionId);
     }
 
+    /** The session registered the first passkey of its account: the account is new (EUD-15 FR-08). */
+    public Mono<Void> markFirstPasskey(UUID sessionId) {
+        return refreshTokenRepository.markFirstPasskey(sessionId);
+    }
+
     /**
      * Revokes the session of an expired token. The expiry is reported only by the caller that
      * revoked it: if the housekeeping pass closed the session first, it already recorded it.

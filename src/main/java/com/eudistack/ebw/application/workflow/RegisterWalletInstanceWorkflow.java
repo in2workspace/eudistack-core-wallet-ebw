@@ -44,7 +44,7 @@ public class RegisterWalletInstanceWorkflow {
     /** A registration request: the name and type the Wallet App proposes or the user typed. */
     public record RegisterCommand(String displayName, String deviceType) {}
 
-    private record Registered(WalletInstance instance, boolean firstInstance, boolean passkeyAdded) {}
+    private record Registered(WalletInstance instance, boolean firstDeviceOfNewAccount, boolean passkeyAdded) {}
 
     @SuppressWarnings("java:S107")
     public RegisterWalletInstanceWorkflow(WalletInstanceRepository instanceRepository,
@@ -85,24 +85,31 @@ public class RegisterWalletInstanceWorkflow {
                         .switchIfEmpty(Mono.error(new InvalidSessionException()))
                         .flatMap(user -> notices.deviceRegistered(new WalletInstanceNotices.Registration(user,
                                 registered.instance(),
-                                registered.firstInstance(),
+                                registered.firstDeviceOfNewAccount(),
                                 registered.passkeyAdded())))
                         .thenReturn(registered.instance()));
     }
 
-    /** Instance, binding, the pending new-passkey mark taken (it goes inside this email) and the trace. */
+    /**
+     * Instance, binding, the pending new-passkey mark taken (it goes inside this email) and the trace. The device
+     * confirms the sign-up only if it is the first one of a new account (FR-08): no device before, and the session
+     * registered the first passkey of the account. An account of before EUD-15, which has passkeys and no device,
+     * gets the new-device email with the link to "Dispositivos" for its first device.
+     */
     private Mono<Registered> store(WalletSession session, WalletInstance instance) {
         // The account row is locked first, so two registrations at once never both count as the first device.
         return userRepository.lockById(session.userId())
-                .then(instanceRepository.countByUserId(session.userId()))
-                .flatMap(previous -> instanceRepository.insert(instance)
+                .then(Mono.zip(instanceRepository.countByUserId(session.userId()),
+                        refreshTokenRepository.registeredFirstPasskey(session.sessionId())))
+                .map(counts -> counts.getT1() == 0 && counts.getT2())
+                .flatMap(firstOfNewAccount -> instanceRepository.insert(instance)
                         .then(refreshTokenRepository.bindSession(session.sessionId(), instance.id()))
                         .then(refreshTokenRepository.clearPasskeyNoticePending(session.sessionId()))
                         .flatMap(passkeyAdded -> auditService.record(WalletInstanceAuditEvents.ENTITY_WALLET_INSTANCE,
                                         instance.id(), WalletInstanceAuditEvents.WALLET_INSTANCE_REGISTERED,
                                         session.userId(), Map.of("device_type", instance.deviceType().name(),
                                                 "session_id", session.sessionId().toString()))
-                                .thenReturn(new Registered(instance, previous == 0, passkeyAdded))));
+                                .thenReturn(new Registered(instance, firstOfNewAccount, passkeyAdded))));
     }
 
     static DeviceType parseDeviceType(String raw) {

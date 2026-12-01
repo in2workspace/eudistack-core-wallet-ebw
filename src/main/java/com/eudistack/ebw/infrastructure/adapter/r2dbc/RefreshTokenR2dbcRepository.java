@@ -77,7 +77,8 @@ public class RefreshTokenR2dbcRepository implements RefreshTokenRepository {
      */
     static final String INHERIT_SESSION_STATE_SQL = """
             UPDATE refresh_token n SET wallet_instance_id = o.wallet_instance_id,
-                                      passkey_notice_pending = o.passkey_notice_pending
+                                      passkey_notice_pending = o.passkey_notice_pending,
+                                      first_passkey = o.first_passkey
               FROM refresh_token o
              WHERE n.id = :newId AND o.id = :previousId
             """;
@@ -92,6 +93,15 @@ public class RefreshTokenR2dbcRepository implements RefreshTokenRepository {
 
     static final String MARK_NOTICE_SQL = """
             UPDATE refresh_token SET passkey_notice_pending = true WHERE session_id = :sessionId
+            """;
+
+    static final String MARK_FIRST_PASSKEY_SQL = """
+            UPDATE refresh_token SET first_passkey = true WHERE session_id = :sessionId
+            """;
+
+    static final String FIRST_PASSKEY_SQL = """
+            SELECT coalesce(bool_or(first_passkey), false) AS first_passkey FROM refresh_token
+             WHERE session_id = :sessionId
             """;
 
     static final String CLEAR_NOTICE_SQL = """
@@ -218,6 +228,19 @@ public class RefreshTokenR2dbcRepository implements RefreshTokenRepository {
     @Override
     public Mono<Void> markPasskeyNoticePending(UUID sessionId) {
         return databaseClient.sql(MARK_NOTICE_SQL).bind(SESSION_ID, sessionId).fetch().rowsUpdated().then();
+    }
+
+    @Override
+    public Mono<Void> markFirstPasskey(UUID sessionId) {
+        return databaseClient.sql(MARK_FIRST_PASSKEY_SQL).bind(SESSION_ID, sessionId).fetch().rowsUpdated().then();
+    }
+
+    @Override
+    public Mono<Boolean> registeredFirstPasskey(UUID sessionId) {
+        return databaseClient.sql(FIRST_PASSKEY_SQL).bind(SESSION_ID, sessionId)
+                .map((row, metadata) -> Boolean.TRUE.equals(row.get("first_passkey", Boolean.class)))
+                .one()
+                .defaultIfEmpty(false);
     }
 
     @Override

@@ -62,8 +62,8 @@ class WalletInstanceNoticesTest {
         lenient().when(emailSender.sendNewPasskeyNotice(anyString(), any(), any())).thenReturn(Mono.empty());
     }
 
-    private WalletInstanceNotices.Registration registration(boolean firstInstanceOfAccount, boolean passkeyAdded) {
-        return new WalletInstanceNotices.Registration(user, instance, firstInstanceOfAccount, passkeyAdded);
+    private WalletInstanceNotices.Registration registration(boolean firstDeviceOfNewAccount, boolean passkeyAdded) {
+        return new WalletInstanceNotices.Registration(user, instance, firstDeviceOfNewAccount, passkeyAdded);
     }
 
     @Test

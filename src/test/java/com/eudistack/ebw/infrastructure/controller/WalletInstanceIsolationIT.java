@@ -1,6 +1,9 @@
 package com.eudistack.ebw.infrastructure.controller;
 
+import com.eudistack.ebw.domain.model.ReactorContextKeys;
 import com.eudistack.ebw.domain.model.SessionState;
+import com.eudistack.ebw.domain.model.WalletInstance;
+import com.eudistack.ebw.domain.repository.WalletInstanceRepository;
 import com.eudistack.ebw.domain.spi.TokenSigner;
 import com.eudistack.ebw.infrastructure.security.ActiveSessionChecker;
 import com.eudistack.ebw.support.TestSessions;
@@ -97,6 +100,9 @@ class WalletInstanceIsolationIT {
 
     @Autowired
     WebTestClient webClient;
+
+    @Autowired
+    WalletInstanceRepository instanceRepository;
 
     @BeforeAll
     static void provisionSchemas() throws SQLException {
@@ -222,6 +228,46 @@ class WalletInstanceIsolationIT {
         bind(HOST_1, TOKEN_USER_A, theirs).expectStatus().isNotFound();
 
         assertThat(row(SCHEMA_1, theirs)).containsEntry("display_name", "B phone").containsEntry("status", "ACTIVE");
+    }
+
+    @Test
+    void sameTenantTwoAccounts_revokeIfActiveWithTheOtherAccountsUserId_changesNothing() throws SQLException {
+        // The API stops at findByIdAndUserId; this checks the user_id condition of the UPDATE itself
+        var theirs = seedDevice(SCHEMA_1, USER_B, "user-b@test.com", "B phone");
+
+        Boolean revoked = instanceRepository.revokeIfActive(theirs, USER_A, WalletInstance.RevokedBy.HOLDER)
+                .contextWrite(ctx -> ctx.put(ReactorContextKeys.TENANT_DOMAIN, TENANT_1))
+                .block();
+
+        assertThat(revoked).isFalse();
+        assertThat(row(SCHEMA_1, theirs)).containsEntry("status", "ACTIVE");
+        assertThat(scalar("SELECT count(*) FROM " + SCHEMA_1 + ".wallet_instance WHERE id = '" + theirs
+                + "' AND revoked_at IS NULL AND revoked_by IS NULL")).isEqualTo("1");
+    }
+
+    @Test
+    void sameTenantTwoAccounts_revokeIfActiveWithTheOwnersUserId_revokesIt() throws SQLException {
+        // Counterpart of the test above: the same call with the owner's id does revoke, so the false is the user_id
+        var mine = seedDevice(SCHEMA_1, USER_A, "user-a@test.com", "A laptop");
+
+        Boolean revoked = instanceRepository.revokeIfActive(mine, USER_A, WalletInstance.RevokedBy.HOLDER)
+                .contextWrite(ctx -> ctx.put(ReactorContextKeys.TENANT_DOMAIN, TENANT_1))
+                .block();
+
+        assertThat(revoked).isTrue();
+        assertThat(row(SCHEMA_1, mine)).containsEntry("status", "REVOKED");
+    }
+
+    @Test
+    void sameTenantTwoAccounts_renameIfActiveWithTheOtherAccountsUserId_changesNothing() throws SQLException {
+        var theirs = seedDevice(SCHEMA_1, USER_B, "user-b@test.com", "B phone");
+
+        var renamed = instanceRepository.renameIfActive(theirs, USER_A, "Mine now")
+                .contextWrite(ctx -> ctx.put(ReactorContextKeys.TENANT_DOMAIN, TENANT_1))
+                .block();
+
+        assertThat(renamed).isNull();
+        assertThat(row(SCHEMA_1, theirs)).containsEntry("display_name", "B phone");
     }
 
     // -------------------------------------------------------------------------

@@ -115,6 +115,7 @@ class PasskeyRegistrationWorkflowTest {
         when(passkeyRepository.countByUserId(user.getId())).thenReturn(Mono.just(previousPasskeys));
         lenient().when(passkeyRepository.insert(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
         lenient().when(sessionOpener.open(eq(user), any(), eq(null), eq("registration"))).thenReturn(Mono.just(session));
+        lenient().when(authTokenService.markFirstPasskey(session.sessionId())).thenReturn(Mono.empty());
     }
 
     @Test
@@ -126,6 +127,8 @@ class PasskeyRegistrationWorkflowTest {
         StepVerifier.create(workflow.register(command(null))).expectNext(session).verifyComplete();
         verify(transactionRunner).inTransaction(any());
         verify(authTokenService, never()).markPasskeyNoticePending(any());
+        // EUD-15 FR-08: the first passkey of the account makes it a new account for its first device
+        verify(authTokenService).markFirstPasskey(session.sessionId());
     }
 
     @Test
@@ -153,6 +156,7 @@ class PasskeyRegistrationWorkflowTest {
         // Act + Assert
         StepVerifier.create(workflow.register(command(null))).expectNext(session).verifyComplete();
         verify(authTokenService).markPasskeyNoticePending(session.sessionId());
+        verify(authTokenService, never()).markFirstPasskey(any());
         verify(auditService, never()).record(any(), any(), eq(AuthAuditEvents.NEW_PASSKEY_NOTICE_SENT), any(), any());
     }
 

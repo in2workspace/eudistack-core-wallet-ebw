@@ -123,6 +123,7 @@ class PasskeyRegistrationWithOnboardingTicketTest {
         lenient().when(passkeyRepository.insert(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
         lenient().when(passkeyRepository.markOnboarding(any(), any())).thenReturn(Mono.empty());
         lenient().when(sessionOpener.open(any(), any(), eq(null), eq("registration"))).thenReturn(Mono.just(session));
+        lenient().when(sessionOpener.markFirstPasskey(session.sessionId())).thenReturn(Mono.empty());
         lenient().when(disavowalRepository.insert(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
         lenient().when(userRepository.lockEmailIgnoreCase(any())).thenReturn(Mono.empty());
     }
@@ -198,6 +199,7 @@ class PasskeyRegistrationWithOnboardingTicketTest {
         assertThat(row.getValue().accountCreated()).isTrue();
         // EUD-15 FR-08: the new-account email goes when the first device is registered, not here
         verify(authTokenService, never()).markPasskeyNoticePending(any());
+        verify(sessionOpener).markFirstPasskey(session.sessionId());
     }
 
     @Test

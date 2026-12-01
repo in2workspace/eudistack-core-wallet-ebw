@@ -126,6 +126,40 @@ class WalletInstanceIT extends IntegrationTestBase {
     }
 
     @Test
+    void register_newAccountAfterARenewal_stillConfirmsTheSignUp() {
+        // FR-08: the mark of the session that registered the first passkey survives the rotation of its tokens
+        var email = email("renewed");
+        var client = authClient();
+        var signUp = client.signUp(email, new SoftwareAuthenticator(TEST_ORIGIN));
+        var renewed = client.refresh(signUp.refreshToken());
+
+        register(renewed.accessToken(), "Mac · Chrome", "desktop", "es").expectStatus().isCreated();
+
+        verify(emailSender).sendAccountCompleteNotice(eq(email), any(), any());
+        verify(emailSender, never()).sendNewDeviceNotice(anyString(), any(), any());
+    }
+
+    @Test
+    void register_firstDeviceOfAnAccountThatAlreadyHadAPasskey_isANewDevice() {
+        // FR-08 («primer dispositivo de una cuenta nueva»): an account with a passkey and no device, as every account
+        // of before EUD-15, opens a session with that passkey. Its first device is announced with the link to
+        // "Dispositivos", not with the welcome email.
+        var email = email("existing");
+        var client = authClient();
+        var authenticator = new SoftwareAuthenticator(TEST_ORIGIN);
+        client.signUp(email, authenticator);
+
+        var signIn = client.signIn(authenticator).accessToken();
+        register(signIn, "Windows · Edge", "desktop", "es").expectStatus().isCreated();
+
+        var notice = ArgumentCaptor.forClass(NewDeviceNotice.class);
+        verify(emailSender).sendNewDeviceNotice(eq(email), notice.capture(), any());
+        assertThat(notice.getValue().deviceName()).isEqualTo("Windows · Edge");
+        assertThat(notice.getValue().passkeyAdded()).isFalse();
+        verify(emailSender, never()).sendAccountCompleteNotice(anyString(), any(), any());
+    }
+
+    @Test
     void secondDeviceWithANewPasskey_getsOneNewDeviceEmailThatSaysIt() {
         // EUD-8 AC-07, AD-11 and EUD-15 AC-10: one email, the new-device one with the passkey line
         var email = email("second");

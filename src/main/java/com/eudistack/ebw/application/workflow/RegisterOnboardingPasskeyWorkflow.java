@@ -152,6 +152,8 @@ public class RegisterOnboardingPasskeyWorkflow {
                 .flatMap(passkey -> passkeyRepository.markOnboarding(passkey.getId(), preregistration.id())
                         .then(sessionOpener.open(account.user(), passkey.getId(), command.replacedRefreshToken(),
                                 "registration"))
+                        // The onboarding account has no other passkey (onboardingAccount): it is a new account
+                        .flatMap(session -> sessionOpener.markFirstPasskey(session.sessionId()).thenReturn(session))
                         .flatMap(session -> preregistrationRepository.deleteById(preregistration.id())
                                 .then(disavowalRepository.insert(OnboardingDisavowal.pending(
                                         account.user().getId(), passkey.getId(), preregistration.requestedBy(),

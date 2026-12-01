@@ -23,8 +23,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
-import java.time.Duration;
-import java.time.Instant;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -66,6 +64,7 @@ class RegisterWalletInstanceWorkflowTest {
         lenient().when(rateLimiter.check(anyString(), eq(20))).thenReturn(Mono.empty());
         lenient().when(transactionRunner.inTransaction(any())).thenAnswer(inv -> inv.getArgument(0));
         lenient().when(instanceRepository.countByUserId(user.getId())).thenReturn(Mono.just(0L));
+        lenient().when(refreshTokenRepository.registeredFirstPasskey(session.sessionId())).thenReturn(Mono.just(true));
         lenient().when(instanceRepository.insert(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
         lenient().when(refreshTokenRepository.bindSession(eq(session.sessionId()), any())).thenReturn(Mono.just(1L));
         lenient().when(refreshTokenRepository.clearPasskeyNoticePending(session.sessionId())).thenReturn(Mono.just(false));
@@ -114,12 +113,12 @@ class RegisterWalletInstanceWorkflowTest {
 
     @Test
     void register_firstInstanceOfAFreshAccount_confirmsTheCompleteSignUp() {
-        // FR-08: the email confirms the complete sign-up
+        // FR-08: first device of a new account (the session registered its first passkey): complete sign-up
         StepVerifier.create(register("Mac · Chrome", "desktop")).expectNextCount(1).verifyComplete();
 
         var registration = ArgumentCaptor.forClass(WalletInstanceNotices.Registration.class);
         verify(notices).deviceRegistered(registration.capture());
-        assertThat(registration.getValue().firstInstanceOfAccount()).isTrue();
+        assertThat(registration.getValue().firstDeviceOfNewAccount()).isTrue();
         assertThat(registration.getValue().passkeyAdded()).isFalse();
     }
 
@@ -131,21 +130,21 @@ class RegisterWalletInstanceWorkflowTest {
 
         var registration = ArgumentCaptor.forClass(WalletInstanceNotices.Registration.class);
         verify(notices).deviceRegistered(registration.capture());
-        assertThat(registration.getValue().firstInstanceOfAccount()).isFalse();
+        assertThat(registration.getValue().firstDeviceOfNewAccount()).isFalse();
     }
 
     @Test
-    void register_firstInstanceOfAnOldAccount_alsoConfirmsTheCompleteSignUp() {
-        // EUD-15 design §2.1: the first instance of the account, whenever the account was created
-        var old = new WalletUser(user.getId(), user.getEmail(), new byte[32], Instant.now().minus(Duration.ofDays(30)),
-                Instant.now(), null);
-        when(userRepository.findById(user.getId())).thenReturn(Mono.just(old));
+    void register_firstInstanceOfAnAccountThatHadPasskeys_isANewDevice() {
+        // FR-08 («primer dispositivo de una cuenta nueva»): an account of before EUD-15 has passkeys and no device.
+        // Its first device is announced with the link to "Dispositivos", never with the welcome email, so a stolen
+        // synced passkey that registers it is noticed.
+        when(refreshTokenRepository.registeredFirstPasskey(session.sessionId())).thenReturn(Mono.just(false));
 
         StepVerifier.create(register("Windows · Edge", "desktop")).expectNextCount(1).verifyComplete();
 
         var registration = ArgumentCaptor.forClass(WalletInstanceNotices.Registration.class);
         verify(notices).deviceRegistered(registration.capture());
-        assertThat(registration.getValue().firstInstanceOfAccount()).isTrue();
+        assertThat(registration.getValue().firstDeviceOfNewAccount()).isFalse();
     }
 
     @Test

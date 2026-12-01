@@ -183,10 +183,10 @@ public class PasskeyRegistrationWorkflow {
                                 .flatMap(previousPasskeys -> steps.storePasskey(user, verified, prfSupported)
                                         .flatMap(passkey -> sessionOpener.open(user, passkey.getId(),
                                                 command.replacedRefreshToken(), "registration"))
-                                        .flatMap(session -> previousPasskeys > 0
+                                        .flatMap(session -> (previousPasskeys > 0
                                                 ? authTokenService.markPasskeyNoticePending(session.sessionId())
-                                                        .thenReturn(session)
-                                                : Mono.just(session)))))
+                                                : authTokenService.markFirstPasskey(session.sessionId()))
+                                                .thenReturn(session)))))
                 .doOnError(RegistrationFailedException.class,
                         e -> AuthRejectionLog.log(log, REJECTION_SUBJECT, e.getReason()))
                 // After the commit: the language of the Wallet App for the holder's emails (EUD-8 AD-10).

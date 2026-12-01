@@ -44,6 +44,14 @@ public class SessionOpener {
                         .thenReturn(session));
     }
 
+    /**
+     * Marks a session just opened by the registration of the first passkey of its account: the account is new, and
+     * the first device registered in this session confirms the sign-up (EUD-15 FR-08). Inside the caller's transaction.
+     */
+    public Mono<Void> markFirstPasskey(UUID sessionId) {
+        return authTokenService.markFirstPasskey(sessionId);
+    }
+
     static Mono<String> currentTenant() {
         return Mono.deferContextual(ctx -> ctx.<String>getOrEmpty(ReactorContextKeys.TENANT_DOMAIN)
                 .map(Mono::just)

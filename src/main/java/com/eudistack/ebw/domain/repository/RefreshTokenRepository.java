@@ -69,6 +69,12 @@ public interface RefreshTokenRepository {
     /** Marks the session as owing the new-passkey email (EUD-8 AD-11). */
     Mono<Void> markPasskeyNoticePending(UUID sessionId);
 
+    /** Marks the session as the one that registered the first passkey of its account: a new account (EUD-15 FR-08). */
+    Mono<Void> markFirstPasskey(UUID sessionId);
+
+    /** Whether the session registered the first passkey of its account ({@link #markFirstPasskey}). */
+    Mono<Boolean> registeredFirstPasskey(UUID sessionId);
+
     /**
      * Clears the mark of the session. Emits {@code true} only for the call that cleared it, so the email is
      * sent once.
