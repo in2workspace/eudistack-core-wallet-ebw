@@ -270,6 +270,30 @@ class WalletInstanceIsolationIT {
         assertThat(row(SCHEMA_1, theirs)).containsEntry("display_name", "B phone");
     }
 
+    @Test
+    void sameTenantTwoAccounts_revokeByRegisteredPasskeyWithTheOtherAccountsUserId_changesNothing() throws SQLException {
+        // "It was not me": the passkey id comes from the server, the user_id of the UPDATE is defence in depth
+        var theirs = seedDevice(SCHEMA_1, USER_B, "user-b@test.com", "B phone");
+        var passkey = UUID.fromString(scalar("SELECT registered_passkey_id FROM " + SCHEMA_1
+                + ".wallet_instance WHERE id = '" + theirs + "'"));
+
+        var revoked = instanceRepository.revokeActiveByRegisteredPasskey(passkey, USER_A,
+                        WalletInstance.RevokedBy.DISAVOWAL)
+                .contextWrite(ctx -> ctx.put(ReactorContextKeys.TENANT_DOMAIN, TENANT_1))
+                .collectList().block();
+
+        assertThat(revoked).isEmpty();
+        assertThat(row(SCHEMA_1, theirs)).containsEntry("status", "ACTIVE");
+
+        var byOwner = instanceRepository.revokeActiveByRegisteredPasskey(passkey, USER_B,
+                        WalletInstance.RevokedBy.DISAVOWAL)
+                .contextWrite(ctx -> ctx.put(ReactorContextKeys.TENANT_DOMAIN, TENANT_1))
+                .collectList().block();
+
+        assertThat(byOwner).containsExactly(theirs);
+        assertThat(row(SCHEMA_1, theirs)).containsEntry("status", "REVOKED");
+    }
+
     // -------------------------------------------------------------------------
     // Multi-tenancy NFR — two tenants
     // -------------------------------------------------------------------------

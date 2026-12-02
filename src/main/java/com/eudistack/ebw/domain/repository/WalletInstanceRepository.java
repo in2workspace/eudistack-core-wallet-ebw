@@ -36,8 +36,11 @@ public interface WalletInstanceRepository {
      */
     Mono<Boolean> revokeIfActive(UUID id, UUID userId, WalletInstance.RevokedBy revokedBy);
 
-    /** Revokes the active instances registered with that passkey ("it was not me"). Emits their ids. */
-    Flux<UUID> revokeActiveByRegisteredPasskey(UUID passkeyId, WalletInstance.RevokedBy revokedBy);
+    /**
+     * Revokes the active instances of the user registered with that passkey ("it was not me"). Emits their ids.
+     * Scoped to the user like {@link #revokeIfActive} (defence in depth: the passkey id comes from the server).
+     */
+    Flux<UUID> revokeActiveByRegisteredPasskey(UUID passkeyId, UUID userId, WalletInstance.RevokedBy revokedBy);
 
     /**
      * Revokes up to {@code limit} active instances not used since {@code cutoff} ({@code coalesce(last_used_at,

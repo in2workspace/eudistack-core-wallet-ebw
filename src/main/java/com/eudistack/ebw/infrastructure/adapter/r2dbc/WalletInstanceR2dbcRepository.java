@@ -50,7 +50,7 @@ public class WalletInstanceR2dbcRepository implements WalletInstanceRepository {
 
     private static final String REVOKE_BY_PASSKEY_SQL = "UPDATE wallet_instance"
             + " SET status = 'REVOKED', revoked_at = now(), revoked_by = :revokedBy"
-            + " WHERE registered_passkey_id = :passkeyId AND status = 'ACTIVE' RETURNING id";
+            + " WHERE registered_passkey_id = :passkeyId AND user_id = :userId AND status = 'ACTIVE' RETURNING id";
 
     /** Batches of the oldest first; the status is re-checked on the locked rows (design §2.1). */
     private static final String REVOKE_INACTIVE_SQL = """
@@ -134,8 +134,8 @@ public class WalletInstanceR2dbcRepository implements WalletInstanceRepository {
     }
 
     @Override
-    public Flux<UUID> revokeActiveByRegisteredPasskey(UUID passkeyId, RevokedBy revokedBy) {
-        return databaseClient.sql(REVOKE_BY_PASSKEY_SQL).bind("passkeyId", passkeyId)
+    public Flux<UUID> revokeActiveByRegisteredPasskey(UUID passkeyId, UUID userId, RevokedBy revokedBy) {
+        return databaseClient.sql(REVOKE_BY_PASSKEY_SQL).bind("passkeyId", passkeyId).bind(USER_ID, userId)
                 .bind(REVOKED_BY, revokedBy.name())
                 .map((row, metadata) -> row.get(ID, UUID.class))
                 .all();

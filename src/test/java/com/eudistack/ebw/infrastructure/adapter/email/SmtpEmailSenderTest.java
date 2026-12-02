@@ -252,6 +252,19 @@ class SmtpEmailSenderTest {
                 .contains("Revisar els meus dispositius");
     }
 
+    @ParameterizedTest
+    @CsvSource({"ca", "en"})
+    void sendNewDeviceNotice_otherLanguages_leaveNoKeyUnresolved(String language) throws Exception {
+        // Thymeleaf writes a missing key as ??key_locale??: the email must not ship one in any language
+        when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
+
+        MimeMessage message = capture(sender.sendNewDeviceNotice(TO,
+                new NewDeviceNotice(AT, "Windows · Edge", true, DEVICES), Locale.of(language)), "cgcom");
+
+        assertThat(message.getSubject()).doesNotContain("??");
+        assertThat(htmlOf(message)).doesNotContain("??").contains("lang=\"" + language + "\"");
+    }
+
     // --- Cuenta nueva (alta con ticket) ---
 
     @Test

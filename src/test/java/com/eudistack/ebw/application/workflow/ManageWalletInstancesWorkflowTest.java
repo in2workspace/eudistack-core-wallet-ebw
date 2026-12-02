@@ -214,7 +214,7 @@ class ManageWalletInstancesWorkflowTest {
         var passkeyId = UUID.randomUUID();
         var first = UUID.randomUUID();
         var second = UUID.randomUUID();
-        when(instanceRepository.revokeActiveByRegisteredPasskey(passkeyId, RevokedBy.DISAVOWAL))
+        when(instanceRepository.revokeActiveByRegisteredPasskey(passkeyId, userId, RevokedBy.DISAVOWAL))
                 .thenReturn(Flux.just(first, second));
         when(refreshTokenRepository.revokeByWalletInstanceId(any())).thenReturn(Flux.empty());
 

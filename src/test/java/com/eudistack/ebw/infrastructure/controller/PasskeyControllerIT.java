@@ -1,5 +1,6 @@
 package com.eudistack.ebw.infrastructure.controller;
 
+import com.eudistack.ebw.support.TestPasskeys;
 import com.eudistack.ebw.support.TestSessions;
 import com.eudistack.ebw.domain.model.exception.InvalidTokenException;
 import com.eudistack.ebw.domain.spi.TokenSigner;
@@ -26,6 +27,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -332,12 +334,63 @@ class PasskeyControllerIT {
 
         var status = deleteWithAuth(target, VALID_TOKEN).returnResult(String.class).getStatus();
 
-        assertThat(status.is2xxSuccessful()).isFalse();
+        assertThat(status.value()).isEqualTo(404);
         assertThat(listWithAuth(VALID_TOKEN)
                 .expectStatus().isOk()
                 .expectBodyList(PasskeyResponse.class)
                 .returnResult()
                 .getResponseBody()).extracting(PasskeyResponse::credentialId)
                 .containsExactlyInAnyOrder("cred-target", "cred-remaining");
+    }
+
+    // EUD-15 AD-4 also removes PATCH /auth/passkeys/{id} and POST /auth/passkeys/{id}/revoke-sessions. /auth/** is
+    // exempt from the instance guard, so nothing else would stop them if a merge brought them back.
+
+    @Test
+    void rename_routeRemoved_neverRenamesThePasskey() throws SQLException {
+        seedUser(USER_A, "user-a@test.com");
+        UUID target = UUID.randomUUID();
+        seedPasskey(target, USER_A, "cred-target", "Old Phone", Instant.parse("2026-01-01T10:00:00Z"), null);
+
+        var status = webClient.patch()
+                .uri("/api/v1/auth/passkeys/{id}", target)
+                .header("Host", HOST_HEADER)
+                .header("Authorization", "Bearer " + VALID_TOKEN)
+                .bodyValue(Map.of("displayName", "New Name"))
+                .exchange().returnResult(String.class).getStatus();
+
+        assertThat(status.value()).isEqualTo(404);
+        assertThat(query("SELECT display_name FROM " + SCHEMA + ".user_passkey WHERE id = '" + target + "'"))
+                .isEqualTo("Old Phone");
+    }
+
+    @Test
+    void revokeSessions_routeRemoved_neverEndsTheSessionsOfThePasskey() throws SQLException {
+        seedUser(USER_A, "user-a@test.com");
+        UUID target = UUID.randomUUID();
+        seedPasskey(target, USER_A, "cred-target", "Old Phone", Instant.parse("2026-01-01T10:00:00Z"), null);
+        try (Connection conn = DriverManager.getConnection(postgres.getJdbcUrl(), "test", "test")) {
+            TestPasskeys.insertSession(conn, SCHEMA, USER_A, target, "hash-target");
+        }
+
+        var status = webClient.post()
+                .uri("/api/v1/auth/passkeys/{id}/revoke-sessions", target)
+                .header("Host", HOST_HEADER)
+                .header("Authorization", "Bearer " + VALID_TOKEN)
+                .exchange().returnResult(String.class).getStatus();
+
+        assertThat(status.value()).isEqualTo(404);
+        assertThat(query("SELECT count(*) FROM " + SCHEMA + ".user_passkey WHERE id = '" + target + "'"))
+                .isEqualTo("1");
+        assertThat(query("SELECT count(*) FROM " + SCHEMA + ".refresh_token WHERE passkey_id = '" + target
+                + "' AND NOT revoked")).isEqualTo("1");
+    }
+
+    private String query(String sql) throws SQLException {
+        try (Connection conn = DriverManager.getConnection(postgres.getJdbcUrl(), "test", "test");
+             var rs = conn.createStatement().executeQuery(sql)) {
+            rs.next();
+            return rs.getString(1);
+        }
     }
 }

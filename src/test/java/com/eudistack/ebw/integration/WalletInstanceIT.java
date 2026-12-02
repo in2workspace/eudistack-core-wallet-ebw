@@ -114,8 +114,22 @@ class WalletInstanceIT extends IntegrationTestBase {
 
         register(token, "x".repeat(51), "desktop", "es").expectStatus().isBadRequest()
                 .expectBody().jsonPath("$.type").isEqualTo("invalid_request");
-        register(token, "Mac", "watch", "es").expectStatus().isBadRequest();
+        register(token, "Mac", "watch", "es").expectStatus().isBadRequest()
+                .expectBody().jsonPath("$.type").isEqualTo("invalid_request");
+        // SEC-11: the DTO bounds the input before the domain (loose, in UTF-16 units)
+        register(token, "x".repeat(201), "desktop", "es").expectStatus().isBadRequest()
+                .expectBody().jsonPath("$.type").isEqualTo("invalid_request");
         assertThat(list(token)).isEmpty();
+    }
+
+    @Test
+    void register_fiftyCharactersOutsideTheBmp_isAccepted() {
+        // The bound of the DTO counts UTF-16 units; the rule of 50 is the domain's, in code points
+        var token = authClient().signUp(email("emoji"), new SoftwareAuthenticator(TEST_ORIGIN)).accessToken();
+
+        register(token, "📱".repeat(50), "mobile", "es").expectStatus().isCreated();
+
+        assertThat(list(token)).extracting(d -> d.get("displayName")).containsExactly("📱".repeat(50));
     }
 
     @Test
