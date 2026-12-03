@@ -20,7 +20,7 @@ jobs:
       app_name: 'wallet-ebw'
       region_code: 'ew1'
       staging_smoke_url: 'https://sandbox.stg.eudistack.net/business-wallet/health'
-      production_smoke_url: 'https://sandbox.eudistack.net/business-wallet/health'
+      production_smoke_url: 'https://cgcom.eudistack.net/business-wallet/health'
       staging_concurrency_group: ${{ vars.STAGING_CONCURRENCY_GROUP || format('{0}-staging', github.repository) }}
       production_concurrency_group: ${{ vars.PRODUCTION_CONCURRENCY_GROUP || format('{0}-production', github.repository) }}
       production_monitor_minutes: ${{ vars.PRO_MONITOR_MINUTES || '30' }}
