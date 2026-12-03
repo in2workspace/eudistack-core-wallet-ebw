@@ -4,11 +4,13 @@ import com.eudistack.ebw.domain.model.exception.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.support.WebExchangeBindException;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.net.URI;
 import java.util.Map;
@@ -81,20 +83,6 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(problem);
     }
 
-    @ExceptionHandler(PasskeyNotFoundException.class)
-    public ResponseEntity<ProblemDetail> handlePasskeyNotFound(PasskeyNotFoundException ex) {
-        var problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
-        problem.setType(URI.create("urn:eudistack:error:passkey-not-found"));
-        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(problem);
-    }
-
-    @ExceptionHandler(LastPasskeyException.class)
-    public ResponseEntity<ProblemDetail> handleLastPasskey(LastPasskeyException ex) {
-        var problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
-        problem.setType(URI.create("urn:eudistack:error:last-passkey"));
-        return ResponseEntity.status(HttpStatus.CONFLICT).body(problem);
-    }
-
     @ExceptionHandler(InvalidTransitionException.class)
     public ResponseEntity<ProblemDetail> handleInvalidTransition(InvalidTransitionException ex) {
         var problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage());
@@ -146,6 +134,18 @@ public class GlobalExceptionHandler {
         problem.setType(URI.create("urn:eudistack:error:validation-error"));
         problem.setProperty("violations", violations);
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(problem);
+    }
+
+    /**
+     * Framework errors with their own status keep it instead of becoming a 500: an unknown route (404, such as the
+     * passkey routes removed by EUD-15 AD-4 called by an old Wallet App), a method not allowed (405), 415, 406...
+     */
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ProblemDetail> handleResponseStatus(ResponseStatusException ex) {
+        return ResponseEntity.status(ex.getStatusCode())
+                .headers(ex.getHeaders())
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(ex.getBody());
     }
 
     @ExceptionHandler(Exception.class)
