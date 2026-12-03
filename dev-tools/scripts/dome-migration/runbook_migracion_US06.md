@@ -4,7 +4,7 @@
 **Sistema destino:** EUDIStack EBW — schema `<tenant>_business_wallet` (DOME SBX: `dome_business_wallet`; DOME DEV2: `dome-dev2_business_wallet`)
 **Tablas destino:** `wallet_user`, `holder_key`, `wallet_credential`
 **Tipos de credencial:** `LEARCredentialEmployee`, `LEARCredentialMachine`
-**Revisión:** 2.0 · 2026-12-03 — tenant destino como parámetro, paso de usuarios (`build_users.py`), consultas de exportación corregidas, token de Vault, `bound`/`custody_mode` del EBW actual. 1.x — migración DOME SBX → STG (julio de 2026)
+**Revisión:** 2.1 · 2026-12-03 — exportación del Vault con `export_vault_keys.py` (KV v1, rutas `kv/data/<did>`) · 2.0 · 2026-12-03 — tenant destino como parámetro, paso de usuarios (`build_users.py`), consultas de exportación corregidas, token de Vault, `bound`/`custody_mode` del EBW actual. 1.x — migración DOME SBX → STG (julio de 2026)
 
 ---
 
@@ -26,6 +26,8 @@ Las credenciales `LEARCredentialMachine` no tienen clave de holder: se migran so
 
 | Archivo | Descripción |
 |---|---|
+| `export_vault_keys.py` | Exporta las claves del Vault de origen |
+| `all_keys.txt` | `did:key` del Vault |
 | `vault_keys.csv` | Export del Vault: `did_key` y componentes JWK (`d`, `x`, `y`, `kty`, `crv`, `alg`) |
 | `credentials.csv` | Export de la BD del wallet de origen: `wallet.credential` |
 | `user_entity.csv` | Export de la BD de Keycloak: usuarios del realm del wallet |
@@ -49,7 +51,7 @@ Las credenciales `LEARCredentialMachine` no tienen clave de holder: se migran so
 ## 3. Prerrequisitos
 
 - [ ] Python 3.10+ (`python --version`). Sin dependencias externas.
-- [ ] Acceso de lectura a la BD del wallet de origen, a la BD de Keycloak y al pod de Vault (`kubectl`).
+- [ ] Acceso de lectura a la BD del wallet de origen y a la BD de Keycloak; `kubectl` con el contexto del clúster de origen y permiso para leer el secreto `wallet-vault-unseal-secret` y hacer `exec` en el pod del Vault.
 - [ ] Acceso de escritura a la BD destino (`psql`, pgAdmin o DBeaver).
 - [ ] Tenant destino creado en el EBW, con Flyway aplicado y perfil `server` / `db`:
   ```sql
@@ -71,48 +73,29 @@ Tres fuentes, de tres sistemas distintos. Ejemplo para DOME DEV2 (despliegue `do
 
 #### vault_keys.csv — claves privadas del Vault
 
-Vault KV v2, montaje `kv`; cada clave es un JWK privado guardado con el `did:key` como nombre. El token raíz está en el secreto `wallet-vault-unseal-secret` (campo `root`) del namespace `in2`.
+Cómo guarda las claves el wallet de origen (código de `in2-wallet-core-api` y despliegue `dome-gitops/ionos_dev2/in2/vault`):
 
-1. Listar las claves (`all_keys.txt`, un `did:key` por línea):
+- Vault en el pod `wallet-vault-server-0` del namespace `in2`, con el motor `kv` habilitado como **KV versión 1** (`vault secrets enable -version=1 kv`).
+- El wallet escribe con rutas de estilo KV v2, así que en v1 `data/` es parte literal de la ruta: un secreto por clave en `kv/data/<did:key>`.
+- Contenido de cada secreto: `{"data": {"<did:key>": "<JWK privado como texto>"}}`, con `kty`, `crv`, `x`, `y`, `d` y `alg` (`ES256`).
+- El token raíz es el campo `root` del secreto de Kubernetes `wallet-vault-unseal-secret`. En SBX no hizo falta pasarlo porque el cronjob que inicializa el Vault hace `vault login` dentro del pod y el CLI reutiliza ese token mientras el pod no se reinicia; el script lo pasa siempre.
 
-   ```bash
-   VAULT_TOKEN=$(kubectl get secret wallet-vault-unseal-secret -n in2 -o jsonpath='{.data.root}' | base64 -d)
-   kubectl exec -n in2 wallet-vault-server-0 -- \
-     env VAULT_TOKEN="$VAULT_TOKEN" vault kv list -format=json kv/data/ \
-     | jq -r '.[]' > all_keys.txt
-   wc -l all_keys.txt
-   ```
+Con `kubectl` apuntando al clúster de origen:
 
-   En SBX la lista se obtuvo con `vault kv list kv/data/` dentro del pod. Si sale vacía, probar con `kv/` (depende de cómo escribe el wallet en el montaje KV v2).
+```bash
+python export_vault_keys.py
+```
 
-2. Leer cada clave y escribir `vault_keys.csv`:
+Hace dos `kubectl exec`: uno lista `kv/data/` (es el `vault kv list kv/data/` de SBX) y otro lee todas las claves. El token se pasa por la entrada estándar, nunca en la línea de comandos, y el script no muestra ninguna clave. Escribe `all_keys.txt` (los `did:key`) y `vault_keys.csv`, y avisa de las claves sin `d` o que no son EC P-256 / ES256. Si hay claves sin `d`, revisar esas entradas en el Vault: sin `d` la credencial no se puede usar y `generate_migration.py` la descarta. Otro namespace, pod o secreto: `--namespace`, `--pod`, `--secret`.
 
-   ```bash
-   echo "did_key,jwk_d,jwk_x,jwk_y,jwk_kty,jwk_crv,jwk_alg" > vault_keys.csv
+Equivalente manual, para una clave (dentro del pod, con el token en la sesión):
 
-   while IFS= read -r key; do
-       [ -z "$key" ] && continue
-       echo "$key" | grep -q "^did:key:" || continue
-
-       json=$(kubectl exec -n in2 wallet-vault-server-0 -- \
-         env VAULT_TOKEN="$VAULT_TOKEN" vault kv get -format=json kv/data/"$key" 2>/dev/null \
-         | jq -c '.data.data // .data')
-
-       d=$(echo "$json"   | jq -r '.. | .d?   // empty' | head -1)
-       x=$(echo "$json"   | jq -r '.. | .x?   // empty' | head -1)
-       y=$(echo "$json"   | jq -r '.. | .y?   // empty' | head -1)
-       kty=$(echo "$json" | jq -r '.. | .kty? // empty' | head -1)
-       crv=$(echo "$json" | jq -r '.. | .crv? // empty' | head -1)
-       alg=$(echo "$json" | jq -r '.. | .alg? // empty' | head -1)
-
-       echo "$key,$d,$x,$y,$kty,$crv,$alg" >> vault_keys.csv
-   done < all_keys.txt
-
-   unset VAULT_TOKEN
-   echo "Claves: $(( $(wc -l < vault_keys.csv) - 1 ))  ·  sin d: $(awk -F, 'NR>1 && $2==""' vault_keys.csv | wc -l)"
-   ```
-
-   Comprobar que ninguna fila tiene `jwk_d` vacío. Si alguna lo tiene, revisar esa entrada en el Vault: sin `d` la credencial no se puede usar y `generate_migration.py` la descarta.
+```bash
+kubectl exec -it -n in2 wallet-vault-server-0 -- sh
+vault login                                   # pegar el token raíz
+vault kv list kv/data/
+vault kv get -format=json kv/data/<did:key>   # .data.data["<did:key>"] es el JWK
+```
 
 #### credentials.csv — credenciales
 
@@ -312,7 +295,7 @@ DROP TABLE "dome-dev2_business_wallet".migration_wallet_user;
 ## 9. Orden de ejecución resumido
 
 ```
-1. Exportar vault_keys.csv, credentials.csv y user_entity.csv (4.1)
+1. python export_vault_keys.py; exportar credentials.csv y user_entity.csv (4.1)
 2. python joiner.py --realm <realm_id>                         → unified_data.csv
 3. Decidir qué usuarios migrar (4.3)
 4. python build_users.py --tenant <slug> --realm <realm_id> …  → migration_users.sql, migrated_users.csv
