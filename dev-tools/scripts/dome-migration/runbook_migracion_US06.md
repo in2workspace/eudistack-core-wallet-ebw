@@ -78,7 +78,10 @@ Cómo guarda las claves el wallet de origen (código de `in2-wallet-core-api` y 
 - Vault en el pod `wallet-vault-server-0` del namespace `in2`, con el motor `kv` habilitado como **KV versión 1** (`vault secrets enable -version=1 kv`).
 - El wallet escribe con rutas de estilo KV v2, así que en v1 `data/` es parte literal de la ruta: un secreto por clave en `kv/data/<did:key>`.
 - Contenido de cada secreto: `{"data": {"<did:key>": "<JWK privado como texto>"}}`, con `kty`, `crv`, `x`, `y`, `d` y `alg` (`ES256`).
-- El token raíz es el campo `root` del secreto de Kubernetes `wallet-vault-unseal-secret`. En SBX no hizo falta pasarlo porque el cronjob que inicializa el Vault hace `vault login` dentro del pod y el CLI reutiliza ese token mientras el pod no se reinicia; el script lo pasa siempre.
+- El token raíz es el campo `root` del secreto de Kubernetes `wallet-vault-unseal-secret`.
+- El sistema de ficheros del pod es de solo lectura: no se puede dejar nada en él.
+
+Cómo se hizo en SBX (según su autor): `vault login <token>` y `vault kv list kv/data/` en una sesión interactiva del pod, la lista copiada a mano a `all_keys.txt` (758 entradas) y un bucle local con un `kubectl exec … vault kv get` por clave, sin token, que daba filas vacías cuando faltaba la sesión. El script sustituye todo eso.
 
 Con `kubectl` apuntando al clúster de origen:
 
@@ -86,13 +89,14 @@ Con `kubectl` apuntando al clúster de origen:
 python export_vault_keys.py
 ```
 
-Hace dos `kubectl exec`: uno lista `kv/data/` (es el `vault kv list kv/data/` de SBX) y otro lee todas las claves. El token se pasa por la entrada estándar, nunca en la línea de comandos, y el script no muestra ninguna clave. Escribe `all_keys.txt` (los `did:key`) y `vault_keys.csv`, y avisa de las claves sin `d` o que no son EC P-256 / ES256. Si hay claves sin `d`, revisar esas entradas en el Vault: sin `d` la credencial no se puede usar y `generate_migration.py` la descarta. Otro namespace, pod o secreto: `--namespace`, `--pod`, `--secret`.
+Hace dos `kubectl exec`: uno lista `kv/data/` (es el `vault kv list kv/data/` de SBX) y otro lee todas las claves. No escribe nada en el pod: la lista y las claves vuelven por la salida estándar. El token se pasa en cada llamada por la entrada estándar, nunca en la línea de comandos (como sí haría `sh -c "vault login <token> …"`), y el script no muestra ninguna clave. Con un token incorrecto se detiene (`permission denied`) en lugar de generar filas vacías. Escribe `all_keys.txt` (los `did:key`) y `vault_keys.csv`, y avisa de las claves sin `d` o que no son EC P-256 / ES256. Comparar el total con las entradas del Vault: en SBX eran 758. Si hay claves sin `d`, revisar esas entradas en el Vault: sin `d` la credencial no se puede usar y `generate_migration.py` la descarta. Otro namespace, pod o secreto: `--namespace`, `--pod`, `--secret`.
 
 Equivalente manual, para una clave (dentro del pod, con el token en la sesión):
 
 ```bash
 kubectl exec -it -n in2 wallet-vault-server-0 -- sh
-vault login                                   # pegar el token raíz
+vault login                                   # pegar el token raíz (así lo hizo SBX)
+# si no puede guardar el token: export VAULT_TOKEN=<token raíz>
 vault kv list kv/data/
 vault kv get -format=json kv/data/<did:key>   # .data.data["<did:key>"] es el JWK
 ```

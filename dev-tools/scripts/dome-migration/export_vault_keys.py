@@ -12,11 +12,14 @@ DidKeyGeneratorServiceImpl; DOME gitops, vault cronjob):
   - secret body: {"data": {"<did:key>": "<private JWK as a JSON string>"}}, the JWK
     with kty, crv, x, y, d and alg (ES256).
 The root token is the `root` field of the Kubernetes secret wallet-vault-unseal-secret.
-In SBX the token was not passed: the vault init cronjob runs `vault login` inside the
-pod and the CLI reuses that token while the pod lives. This script passes it
-explicitly, through stdin (never on a command line), so it does not depend on that.
+In SBX the keys were read with `vault login <token>` in an interactive shell and a local
+loop of `kubectl exec … vault kv get` without a token, which gave empty rows when there
+was no session. This script passes the token on every call, through stdin (never on a
+command line), and writes nothing in the pod, whose filesystem is read-only: the key
+list and the secrets come back on stdout, so nothing is copied by hand.
 
-Two `kubectl exec` calls in total: one lists the keys, one reads them all.
+Two `kubectl exec` calls in total: one lists the keys, one reads them all. A wrong or
+missing token stops the script (permission denied) instead of leaving empty rows.
 No key material is printed; vault_keys.csv holds private keys: delete it when done.
 
 Requires kubectl (context of the source cluster) on the machine that runs it.
