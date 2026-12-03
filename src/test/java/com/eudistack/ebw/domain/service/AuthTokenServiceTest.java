@@ -4,6 +4,7 @@ import com.eudistack.ebw.domain.model.AuthTokenSettings;
 import com.eudistack.ebw.domain.model.ExpiredSession;
 import com.eudistack.ebw.domain.model.RefreshToken;
 import com.eudistack.ebw.domain.model.SessionSettings;
+import com.eudistack.ebw.domain.model.SessionState;
 import com.eudistack.ebw.domain.model.WalletUser;
 import com.eudistack.ebw.domain.model.exception.InvalidSessionException;
 import com.eudistack.ebw.domain.model.exception.SessionExpiredException;
@@ -58,6 +59,7 @@ class AuthTokenServiceTest {
 
     @BeforeEach
     void setUp() {
+        org.mockito.Mockito.lenient().when(refreshTokenRepository.inheritSessionState(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(reactor.core.publisher.Mono.empty());
         service = new AuthTokenService(tokenSigner, hashProvider, randomGenerator, refreshTokenRepository,
                 userPasskeyRepository, new AuthTokenSettings(Duration.ofMinutes(5), "https://ebw"));
         user = TestPasskeys.user("holder@example.com");
@@ -67,6 +69,7 @@ class AuthTokenServiceTest {
         lenient().when(randomGenerator.generateBytes(anyInt())).thenReturn(new byte[32]);
         lenient().when(randomGenerator.generateUuid()).thenReturn(UUID.randomUUID());
         lenient().when(refreshTokenRepository.insert(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+        lenient().when(refreshTokenRepository.findSessionState(any())).thenReturn(Mono.just(new SessionState(true, null)));
     }
 
     private RefreshToken token(Instant sessionStartedAt, Instant expiresAt, boolean revoked) {
@@ -123,6 +126,37 @@ class AuthTokenServiceTest {
         verify(refreshTokenRepository).insert(stored.capture());
         assertThat(stored.getValue().getSessionId()).isEqualTo(existing.getSessionId());
         assertThat(stored.getValue().getSessionStartedAt()).isEqualTo(started);
+    }
+
+    @Test
+    void rotateRefreshToken_reSyncOfTheSessionStateFails_stillDeliversTheNewSession() {
+        // Arrange: the old token is already revoked, so failing would make the client's retry look like a reuse
+        var existing = token(Instant.now().minus(Duration.ofHours(1)), Instant.now().plusSeconds(600), false);
+        when(refreshTokenRepository.revokeIfActive(existing.getId())).thenReturn(Mono.just(true));
+        when(refreshTokenRepository.inheritSessionState(any(), any()))
+                .thenReturn(Mono.error(new IllegalStateException("connection reset")));
+        when(userPasskeyRepository.touchLastUsed(passkeyId)).thenReturn(Mono.empty());
+
+        // Act + Assert
+        StepVerifier.create(service.rotateRefreshToken(existing, user, SETTINGS, TENANT))
+                .assertNext(session -> assertThat(session.sessionId()).isEqualTo(existing.getSessionId()))
+                .verifyComplete();
+    }
+
+    @Test
+    void rotateRefreshToken_familyBoundToARevokedInstance_endsTheSessionAndRejects() {
+        // Arrange: the instance was revoked while the renewal ran; its new token was left out of the revocation
+        var existing = token(Instant.now().minus(Duration.ofHours(1)), Instant.now().plusSeconds(600), false);
+        when(refreshTokenRepository.revokeIfActive(existing.getId())).thenReturn(Mono.just(true));
+        when(refreshTokenRepository.findSessionState(existing.getSessionId())).thenReturn(Mono.just(SessionState.ENDED));
+        when(refreshTokenRepository.revokeBySessionId(existing.getSessionId())).thenReturn(Mono.just(1L));
+
+        // Act + Assert
+        StepVerifier.create(service.rotateRefreshToken(existing, user, SETTINGS, TENANT))
+                .expectError(InvalidSessionException.class)
+                .verify();
+        verify(refreshTokenRepository).revokeBySessionId(existing.getSessionId());
+        verify(userPasskeyRepository, never()).touchLastUsed(any());
     }
 
     @Test

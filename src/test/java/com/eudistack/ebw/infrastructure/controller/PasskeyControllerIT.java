@@ -1,5 +1,6 @@
 package com.eudistack.ebw.infrastructure.controller;
 
+import com.eudistack.ebw.support.TestPasskeys;
 import com.eudistack.ebw.support.TestSessions;
 import com.eudistack.ebw.domain.model.exception.InvalidTokenException;
 import com.eudistack.ebw.domain.spi.TokenSigner;
@@ -26,6 +27,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -42,7 +44,7 @@ import static org.mockito.Mockito.when;
  * <p>Covered criteria (EUD-143):
  * <ul>
  *   <li>AC-01 — list returns exactly the passkeys registered under the caller's account</li>
- *   <li>AC-02 — each entry exposes displayName / createdAt / lastUsedAt</li>
+ *   <li>AC-02 — each entry exposes credentialId / createdAt / lastUsedAt</li>
  *   <li>EC-02 — lastUsedAt absent (never used) is returned as {@code null}, not an error</li>
  *   <li>EC-04 — result order is stable: last_used_at DESC NULLS LAST, created_at DESC</li>
  *   <li>ES-01 — no Authorization header / invalid token → 401, no passkey data returned</li>
@@ -133,8 +135,9 @@ class PasskeyControllerIT {
 
     @BeforeEach
     void setUp() throws SQLException {
-        org.mockito.Mockito.lenient().when(activeSessionChecker.isActive(org.mockito.ArgumentMatchers.any()))
-                .thenReturn(reactor.core.publisher.Mono.just(true));
+        org.mockito.Mockito.lenient().when(activeSessionChecker.state(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(reactor.core.publisher.Mono.just(new com.eudistack.ebw.domain.model.SessionState(
+                        true, java.util.UUID.randomUUID())));
         webClient = webClient.mutate().filter(TestSessions.recordRequestTenant()).build();
         cleanTables();
         when(tokenSigner.verify(VALID_TOKEN)).thenAnswer(TestSessions.sessionOfRequestTenant(USER_A.toString(), "user-a@test.com"));
@@ -218,11 +221,11 @@ class PasskeyControllerIT {
     }
 
     // -------------------------------------------------------------------------
-    // AC-02 — each entry exposes displayName / createdAt / lastUsedAt
+    // AC-02 — each entry exposes credentialId / createdAt / lastUsedAt
     // -------------------------------------------------------------------------
 
     @Test
-    void list_returnsDisplayNameCreatedAtAndLastUsedAt() throws SQLException {
+    void list_returnsCredentialIdCreatedAtAndLastUsedAt() throws SQLException {
         seedUser(USER_A, "user-a@test.com");
         Instant createdAt = Instant.parse("2026-01-01T10:00:00Z");
         Instant lastUsedAt = Instant.parse("2026-06-01T10:00:00Z");
@@ -236,7 +239,7 @@ class PasskeyControllerIT {
 
         assertThat(body).hasSize(1);
         PasskeyResponse passkey = body.get(0);
-        assertThat(passkey.displayName()).isEqualTo("iPhone 15");
+        assertThat(passkey.credentialId()).isEqualTo("cred-1");
         assertThat(passkey.createdAt()).isEqualTo(createdAt);
         assertThat(passkey.lastUsedAt()).isEqualTo(lastUsedAt);
     }
@@ -282,8 +285,8 @@ class PasskeyControllerIT {
                 .returnResult()
                 .getResponseBody();
 
-        assertThat(body).extracting(PasskeyResponse::displayName)
-                .containsExactly("Most Recently Used", "Less Recently Used", "Never Used Device");
+        assertThat(body).extracting(PasskeyResponse::credentialId)
+                .containsExactly("cred-most-recent", "cred-less-recent", "cred-never-used");
     }
 
     // -------------------------------------------------------------------------
@@ -317,15 +320,11 @@ class PasskeyControllerIT {
     }
 
     // ===========================================================================
-    // EUD-144 — DELETE /api/v1/auth/passkeys/{id}
+    // EUD-15 AD-4 — the passkeys API does not manage devices: no DELETE route
     // ===========================================================================
 
-    // -------------------------------------------------------------------------
-    // AC-01 — revoking a device other than the last one deletes its passkey
-    // -------------------------------------------------------------------------
-
     @Test
-    void delete_targetOfTwoPasskeys_returns204AndRemovesOnlyTheTarget() throws SQLException {
+    void delete_routeRemoved_neverDeletesThePasskey() throws SQLException {
         seedUser(USER_A, "user-a@test.com");
         UUID target = UUID.randomUUID();
         seedPasskey(target, USER_A, "cred-target", "Old Phone",
@@ -333,115 +332,65 @@ class PasskeyControllerIT {
         seedPasskey(UUID.randomUUID(), USER_A, "cred-remaining", "Laptop",
                 Instant.parse("2026-01-02T10:00:00Z"), null);
 
-        deleteWithAuth(target, VALID_TOKEN)
-                .expectStatus().isNoContent();
+        var status = deleteWithAuth(target, VALID_TOKEN).returnResult(String.class).getStatus();
 
-        List<PasskeyResponse> remaining = listWithAuth(VALID_TOKEN)
+        assertThat(status.value()).isEqualTo(404);
+        assertThat(listWithAuth(VALID_TOKEN)
                 .expectStatus().isOk()
                 .expectBodyList(PasskeyResponse.class)
                 .returnResult()
-                .getResponseBody();
-        assertThat(remaining).extracting(PasskeyResponse::displayName).containsExactly("Laptop");
+                .getResponseBody()).extracting(PasskeyResponse::credentialId)
+                .containsExactlyInAnyOrder("cred-target", "cred-remaining");
     }
 
-    // -------------------------------------------------------------------------
-    // ES-01 — no Authorization header / invalid token → 401, passkey not deleted
-    // -------------------------------------------------------------------------
+    // EUD-15 AD-4 also removes PATCH /auth/passkeys/{id} and POST /auth/passkeys/{id}/revoke-sessions. /auth/** is
+    // exempt from the instance guard, so nothing else would stop them if a merge brought them back.
 
     @Test
-    void delete_noAuthorizationHeader_returns401AndDoesNotDelete() throws SQLException {
+    void rename_routeRemoved_neverRenamesThePasskey() throws SQLException {
         seedUser(USER_A, "user-a@test.com");
         UUID target = UUID.randomUUID();
-        seedPasskey(target, USER_A, "cred-1", "iPhone 15",
-                Instant.parse("2026-01-01T10:00:00Z"), null);
-        seedPasskey(UUID.randomUUID(), USER_A, "cred-2", "Laptop",
-                Instant.parse("2026-01-02T10:00:00Z"), null);
+        seedPasskey(target, USER_A, "cred-target", "Old Phone", Instant.parse("2026-01-01T10:00:00Z"), null);
 
-        deleteWithAuth(target, null)
-                .expectStatus().isUnauthorized();
+        var status = webClient.patch()
+                .uri("/api/v1/auth/passkeys/{id}", target)
+                .header("Host", HOST_HEADER)
+                .header("Authorization", "Bearer " + VALID_TOKEN)
+                .bodyValue(Map.of("displayName", "New Name"))
+                .exchange().returnResult(String.class).getStatus();
 
-        assertThat(listWithAuth(VALID_TOKEN)
-                .expectStatus().isOk()
-                .expectBodyList(PasskeyResponse.class)
-                .returnResult()
-                .getResponseBody()).hasSize(2);
+        assertThat(status.value()).isEqualTo(404);
+        assertThat(query("SELECT display_name FROM " + SCHEMA + ".user_passkey WHERE id = '" + target + "'"))
+                .isEqualTo("Old Phone");
     }
 
     @Test
-    void delete_invalidToken_returns401AndDoesNotDelete() throws SQLException {
+    void revokeSessions_routeRemoved_neverEndsTheSessionsOfThePasskey() throws SQLException {
         seedUser(USER_A, "user-a@test.com");
         UUID target = UUID.randomUUID();
-        seedPasskey(target, USER_A, "cred-1", "iPhone 15",
-                Instant.parse("2026-01-01T10:00:00Z"), null);
-        seedPasskey(UUID.randomUUID(), USER_A, "cred-2", "Laptop",
-                Instant.parse("2026-01-02T10:00:00Z"), null);
+        seedPasskey(target, USER_A, "cred-target", "Old Phone", Instant.parse("2026-01-01T10:00:00Z"), null);
+        try (Connection conn = DriverManager.getConnection(postgres.getJdbcUrl(), "test", "test")) {
+            TestPasskeys.insertSession(conn, SCHEMA, USER_A, target, "hash-target");
+        }
 
-        deleteWithAuth(target, INVALID_TOKEN)
-                .expectStatus().isUnauthorized();
+        var status = webClient.post()
+                .uri("/api/v1/auth/passkeys/{id}/revoke-sessions", target)
+                .header("Host", HOST_HEADER)
+                .header("Authorization", "Bearer " + VALID_TOKEN)
+                .exchange().returnResult(String.class).getStatus();
 
-        assertThat(listWithAuth(VALID_TOKEN)
-                .expectStatus().isOk()
-                .expectBodyList(PasskeyResponse.class)
-                .returnResult()
-                .getResponseBody()).hasSize(2);
+        assertThat(status.value()).isEqualTo(404);
+        assertThat(query("SELECT count(*) FROM " + SCHEMA + ".user_passkey WHERE id = '" + target + "'"))
+                .isEqualTo("1");
+        assertThat(query("SELECT count(*) FROM " + SCHEMA + ".refresh_token WHERE passkey_id = '" + target
+                + "' AND NOT revoked")).isEqualTo("1");
     }
 
-    // -------------------------------------------------------------------------
-    // ES-02 — nonexistent or not-owned passkey id → 404, anti-enumeration
-    // (deeper cross-account/cross-tenant isolation matrix lives in
-    // PasskeyRevocationIsolationIT, AC-05)
-    // -------------------------------------------------------------------------
-
-    @Test
-    void delete_nonExistentPasskeyId_returns404() throws SQLException {
-        seedUser(USER_A, "user-a@test.com");
-        seedPasskey(UUID.randomUUID(), USER_A, "cred-1", "iPhone 15",
-                Instant.parse("2026-01-01T10:00:00Z"), null);
-
-        deleteWithAuth(UUID.randomUUID(), VALID_TOKEN)
-                .expectStatus().isNotFound();
-    }
-
-    @Test
-    void delete_passkeyOwnedByAnotherAccount_returns404WithoutDeletingIt() throws SQLException {
-        seedUser(USER_A, "user-a@test.com");
-        seedUser(USER_B, "user-b@test.com");
-        UUID otherAccountsPasskey = UUID.randomUUID();
-        seedPasskey(otherAccountsPasskey, USER_B, "cred-b-1", "Second Account Phone",
-                Instant.parse("2026-01-01T10:00:00Z"), null);
-        // USER_A must have at least one passkey of their own, unrelated to this scenario.
-        seedPasskey(UUID.randomUUID(), USER_A, "cred-a-1", "First Account Laptop",
-                Instant.parse("2026-01-01T10:00:00Z"), null);
-
-        // USER_A attempts to delete a passkey that belongs to USER_B.
-        deleteWithAuth(otherAccountsPasskey, VALID_TOKEN)
-                .expectStatus().isNotFound();
-
-        assertThat(listWithAuth(VALID_TOKEN_B)
-                .expectStatus().isOk()
-                .expectBodyList(PasskeyResponse.class)
-                .returnResult()
-                .getResponseBody()).hasSize(1);
-    }
-
-    // -------------------------------------------------------------------------
-    // EC-01 / ES-03 — deleting the account's only passkey → 409, not deleted
-    // -------------------------------------------------------------------------
-
-    @Test
-    void delete_onlyPasskeyOfAccount_returns409AndDoesNotDelete() throws SQLException {
-        seedUser(USER_A, "user-a@test.com");
-        UUID onlyPasskey = UUID.randomUUID();
-        seedPasskey(onlyPasskey, USER_A, "cred-1", "iPhone 15",
-                Instant.parse("2026-01-01T10:00:00Z"), null);
-
-        deleteWithAuth(onlyPasskey, VALID_TOKEN)
-                .expectStatus().isEqualTo(409);
-
-        assertThat(listWithAuth(VALID_TOKEN)
-                .expectStatus().isOk()
-                .expectBodyList(PasskeyResponse.class)
-                .returnResult()
-                .getResponseBody()).hasSize(1);
+    private String query(String sql) throws SQLException {
+        try (Connection conn = DriverManager.getConnection(postgres.getJdbcUrl(), "test", "test");
+             var rs = conn.createStatement().executeQuery(sql)) {
+            rs.next();
+            return rs.getString(1);
+        }
     }
 }

@@ -4,10 +4,8 @@ import com.eudistack.ebw.domain.model.exception.CredentialNotFoundException;
 import com.eudistack.ebw.domain.model.exception.InvalidOtpException;
 import com.eudistack.ebw.domain.model.exception.InvalidTokenException;
 import com.eudistack.ebw.domain.model.exception.InvalidTransitionException;
-import com.eudistack.ebw.domain.model.exception.LastPasskeyException;
 import com.eudistack.ebw.domain.model.exception.MalformedCredentialException;
 import com.eudistack.ebw.domain.model.exception.OtpExpiredException;
-import com.eudistack.ebw.domain.model.exception.PasskeyNotFoundException;
 import com.eudistack.ebw.domain.model.exception.PayloadTooLargeException;
 import com.eudistack.ebw.domain.model.exception.RateLimitExceededException;
 import com.eudistack.ebw.domain.model.exception.TokenFamilyCompromisedException;
@@ -20,16 +18,21 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.core.MethodParameter;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.support.WebExchangeBindException;
+import org.springframework.web.reactive.resource.NoResourceFoundException;
+import org.springframework.web.server.MethodNotAllowedException;
 
 import java.net.URI;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
@@ -103,10 +106,6 @@ class GlobalExceptionHandlerTest {
         return Stream.of(
                 Arguments.of(problemCall(h -> h.handlePayloadTooLarge(new PayloadTooLargeException(1024))),
                         HttpStatus.PAYLOAD_TOO_LARGE, "payload-too-large"),
-                Arguments.of(problemCall(h -> h.handlePasskeyNotFound(new PasskeyNotFoundException())),
-                        HttpStatus.NOT_FOUND, "passkey-not-found"),
-                Arguments.of(problemCall(h -> h.handleLastPasskey(new LastPasskeyException())),
-                        HttpStatus.CONFLICT, "last-passkey"),
                 Arguments.of(problemCall(h -> h.handleInvalidTransition(new InvalidTransitionException("REVOKED", "VALID"))),
                         HttpStatus.UNPROCESSABLE_ENTITY, "invalid-transition"),
                 Arguments.of(problemCall(h -> h.handleCredentialNotFound(new CredentialNotFoundException())),
@@ -173,6 +172,22 @@ class GlobalExceptionHandlerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
         assertThat(response.getBody().getDetail()).isEqualTo("An unexpected error occurred");
         assertThat(response.getBody().getType()).isEqualTo(URI.create("urn:eudistack:error:internal"));
+    }
+
+    @Test
+    void handleResponseStatus_unknownRoute_keeps404InsteadOf500() {
+        var response = handler.handleResponseStatus(new NoResourceFoundException("api/v1/auth/passkeys/x"));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
+    }
+
+    @Test
+    void handleResponseStatus_methodNotAllowed_keeps405AndTheAllowHeader() {
+        var response = handler.handleResponseStatus(new MethodNotAllowedException(HttpMethod.PATCH, Set.of(HttpMethod.GET)));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.METHOD_NOT_ALLOWED);
+        assertThat(response.getHeaders().getAllow()).containsExactly(HttpMethod.GET);
     }
 
     private static Function<GlobalExceptionHandler, ResponseEntity<Map<String, String>>> handlerCall(
