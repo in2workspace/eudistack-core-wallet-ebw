@@ -30,6 +30,10 @@ public class SessionOpener {
         this.auditService = auditService;
     }
 
+    /**
+     * Runs inside the caller's transaction. The caller stores the language of the Wallet App after the commit
+     * ({@link EmailLocales#rememberRequestLanguage}, EUD-8 AD-10): a failed statement would abort the transaction.
+     */
     public Mono<IssuedSession> open(WalletUser user, UUID passkeyId, String replacedRefreshToken, String method) {
         return endReplacedSession(replacedRefreshToken)
                 .then(Mono.zip(settingsService.session(), currentTenant()))
@@ -38,6 +42,14 @@ public class SessionOpener {
                                 AuthAuditEvents.ACCESS_GRANTED, user.getId(),
                                 Map.of("passkey_id", passkeyId.toString(), "method", method))
                         .thenReturn(session));
+    }
+
+    /**
+     * Marks a session just opened by the registration of the first passkey of its account: the account is new, and
+     * the first device registered in this session confirms the sign-up (EUD-15 FR-08). Inside the caller's transaction.
+     */
+    public Mono<Void> markFirstPasskey(UUID sessionId) {
+        return authTokenService.markFirstPasskey(sessionId);
     }
 
     static Mono<String> currentTenant() {
