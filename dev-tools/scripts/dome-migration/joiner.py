@@ -8,8 +8,12 @@ User join strategy (in order):
   2. mandatee email (json_vc) == user_entity.email        → user_id_match_type = 'by_email'
   3. mandatee email (json_vc) == user_entity.username     → user_id_match_type = 'by_username'
   4. not found                                            → user_id_match_type = ''
+
+Usage:
+  python joiner.py --realm <realm_id>      (or KEYCLOAK_REALM_ID in the environment)
 """
 
+import argparse
 import base64
 import csv
 import json
@@ -23,17 +27,16 @@ USERS_FILE        = 'user_entity.csv'
 UNIFIED_DATA_FILE = 'unified_data.csv'
 
 # ─── CONFIGURACIÓN POR ENTORNO ────────────────────────────────────────────────
-# Cambiar este valor según el entorno antes de ejecutar el script.
-# Es el realm_id del Keycloak ORIGEN que contiene los usuarios a migrar.
-# Se usa para desambiguar cuando un mismo email aparece en varios realms:
-# se prefiere el usuario de este realm frente a duplicados de otros realms.
+# realm_id del Keycloak ORIGEN que contiene los usuarios a migrar: --realm o
+# $KEYCLOAK_REALM_ID. Se usa para desambiguar cuando un mismo email aparece en
+# varios realms: se prefiere el usuario de este realm frente a duplicados de
+# otros realms. build_users.py recibe el mismo valor.
 #
 # Cómo obtenerlo:
 #   SELECT id, name FROM realm;   (en la BD Keycloak origen)
 #
-# SBX: 'bf013390-0d36-4d69-b775-b8b47a4df472'
-# PRD: '<completar antes de ejecutar en producción>'
-TARGET_REALM = 'bf013390-0d36-4d69-b775-b8b47a4df472'  # ← actualizar para PRD
+# SBX (migración de julio de 2026): 'bf013390-0d36-4d69-b775-b8b47a4df472'
+TARGET_REALM = ''
 
 UNIFIED_DATA_COLUMNS = [
     # ── credentials.csv fields ────────────────────────────────────────
@@ -171,7 +174,7 @@ def load_users(filepath: str):
     users_by_email : { email  → raw row dict }
                      Deduplication rule when the same email appears in several
                      rows (Keycloak allows multiple realms):
-                       1st  prefer TARGET_REALM (bf013390...)
+                       1st  prefer TARGET_REALM (--realm)
                        2nd  prefer the oldest created_timestamp (original acct)
 
     Fallback email sources (checked in order when the 'email' column is empty):
@@ -333,6 +336,14 @@ def extract_vc_fields(json_vc_str: str, credential_data_str: str = '') -> dict:
 # ─── main ────────────────────────────────────────────────────────────────────
 
 def main() -> None:
+    global TARGET_REALM
+    parser = argparse.ArgumentParser(description='Une vault_keys, credentials y user_entity en unified_data.csv.')
+    parser.add_argument('--realm', default=os.environ.get('KEYCLOAK_REALM_ID', ''),
+                        help='realm_id del Keycloak origen. Por defecto, $KEYCLOAK_REALM_ID.')
+    TARGET_REALM = parser.parse_args().realm.strip()
+    if not TARGET_REALM:
+        print('[aviso] Sin --realm: un email repetido en varios realms se resuelve por el usuario más antiguo.')
+
     for path in (VAULT_KEYS_FILE, CREDENTIALS_FILE, USERS_FILE):
         if not os.path.exists(path):
             sys.exit(f'ERROR: {path} no encontrado.')
