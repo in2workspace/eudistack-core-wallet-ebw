@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (EUD-390, version 2.5.0)
+
+- **EUD-390 — The Wallet Unit Service compiles without the private audit starter** (DT-002 AD-12). Gradle builds in two modes, chosen by `enableAudit`: it turns on by itself with GitHub Packages credentials (`GITHUB_TOKEN` or `gpr.token`) and is forced with `-PenableAudit=true|false`. Forced on without credentials, the build fails with a message instead of falling back to the public mode.
+  - **Public mode** (no credentials, an outside clone or a PR from a fork): no GitHub Packages repository, no starter, only `src/main` and `src/test`; the audit trail is the no-op.
+  - **Full mode**: the starter in `auditImplementation` (its version is declared only there), the source sets `src/audit` (`StarterAuditTrailAdapter`, `EbwAuditContextResolver`, `MachineAuditAccessTokenProvider`) and `src/auditTest` (their tests), the `auditTest` task in `check`, and `bootJar` with the audit classes in `BOOT-INF/classes` and the starter in `BOOT-INF/lib`. JaCoCo and SonarCloud count `src/audit`; the SBOM includes the starter.
+- **EUD-390 — The audit trail never turns off in silence**: the no-op adapter logs a WARN when it is created, and with `auditoria.required=true` (`AUDIT_REQUIRED`, default `false`) the service does not start on it. With `auditoria.publisher.enabled=true` on a build without the adapter, `AuditAdapterGuard` stops the start-up and says so.
+- **EUD-390 — Dockerfile**: `ARG ENABLE_AUDIT`, empty by default (Gradle decides by the credentials), passed to Gradle as `-PenableAudit` only when it has a value. `GITHUB_ACTOR` and `GITHUB_TOKEN` stay empty by default and only in the build stage. `SKIP_TESTS=true` also skips `auditTest`.
+- **EUD-390 — CI**: the shared workflows of `eudistack-devops-workflows` build every PR in public mode without any secret (an import of `com.eudistack.auditoria` in `src/main` or `src/test` fails it) and in full mode only on PRs of this repository; `cd-dev.yml` and `release.yml` pass `enable-audit: true`, so DEV, STG and PRO images are built with the starter and their JAR is checked before it is published.
+
+**Deploy note (EUD-390):** merge the shared workflows first and point `pr.yml`, `cd-dev.yml`, `release.yml` and `codeql.yml` at their merge commit (they point at the branch `feature/EUD-390-audit-source-sets` until then). `AUDIT_REQUIRED=true` goes to DEV and STG through the IaC once the new image runs there. Import the project in the IDE with `enableAudit=true` (credentials in `~/.gradle/gradle.properties`) to see `src/audit`.
+
 ### Added (EUD-334, version 2.4.0)
 
 - **Wallet Instances (device management, feature EUD-15)**: every Wallet App an account uses is a device, registered in its own step after the session is opened.

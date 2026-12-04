@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   application-ci:
-    uses: in2workspace/eudistack-devops-workflows/.github/workflows/ecs-api-pr.yml@1335d59e67ca288d91b407996a2e4bf5bb4b092b
+    uses: in2workspace/eudistack-devops-workflows/.github/workflows/ecs-api-pr.yml@feature/EUD-390-audit-source-sets
     with:
       container_image: 'wallet-ebw-service'
       container_name: 'wallet-ebw-service'
@@ -28,11 +28,11 @@ jobs:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
   license-compliance:
-    uses: in2workspace/eudistack-devops-workflows/.github/workflows/common-license-gate.yml@1335d59e67ca288d91b407996a2e4bf5bb4b092b
+    uses: in2workspace/eudistack-devops-workflows/.github/workflows/common-license-gate.yml@feature/EUD-390-audit-source-sets
     secrets:
       PACKAGES_READ_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN }}
 
   analyze:
-    uses: in2workspace/eudistack-devops-workflows/.github/workflows/common-codeql-java.yml@1335d59e67ca288d91b407996a2e4bf5bb4b092b
+    uses: in2workspace/eudistack-devops-workflows/.github/workflows/common-codeql-java.yml@feature/EUD-390-audit-source-sets
     secrets:
       PACKAGES_READ_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN }}
