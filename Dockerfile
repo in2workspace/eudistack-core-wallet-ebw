@@ -1,5 +1,5 @@
 # Stage 1
-FROM docker.io/gradle:9.7.0-jdk25 AS temp_build
+FROM docker.io/gradle:9.9.3-jdk25 AS temp_build
 ARG SKIP_TESTS=false
 # Audit starter (DT-002 AD-12), build stage only, never in the final image. ENABLE_AUDIT empty: build.gradle
 # decides (full mode with credentials, public without). ENABLE_AUDIT=true requires GITHUB_ACTOR and GITHUB_TOKEN
