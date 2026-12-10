@@ -3,8 +3,8 @@
 **Sistema origen:** DOME Wallet (`in2-wallet-core-api` v2) — login con Keycloak, credenciales en PostgreSQL, claves de holder en Vault
 **Sistema destino:** EUDIStack EBW — schema `<tenant>_business_wallet` (DOME SBX: `dome_business_wallet`; DOME DEV2: `dome-dev2_business_wallet`)
 **Tablas destino:** `wallet_user`, `holder_key`, `wallet_credential`
-**Tipos de credencial:** `LEARCredentialEmployee`, `LEARCredentialMachine`
-**Revisión:** 2.2 · 2026-12-10 — Keycloak en otra base de datos (`iam`) y realm del wallet (`dome-wallet`), no el de SBX (era `dome-issuer`); `\copy` en una sola línea · 2.1 · 2026-12-03 — exportación del Vault con `export_vault_keys.py` (KV v1, rutas `kv/data/<did>`) · 2.0 · 2026-12-03 — tenant destino como parámetro, paso de usuarios (`build_users.py`), consultas de exportación corregidas, token de Vault, `bound`/`custody_mode` del EBW actual. 1.x — migración DOME SBX → STG (julio de 2026)
+**Tipos de credencial:** `LEARCredentialEmployee`, `LEARCredentialMachine`, `gx:LabelCredential`
+**Revisión:** 2.3 · 2026-12-10 — se migran las `gx:LabelCredential` (sin clave, con los valores que guarda el EBW), metadatos del emisor de la label, motivos de skip y validación de las credenciales sin clave · 2.2 · 2026-12-10 — Keycloak en otra base de datos (`iam`) y realm del wallet (`dome-wallet`), no el de SBX (era `dome-issuer`); `\copy` en una sola línea · 2.1 · 2026-12-03 — exportación del Vault con `export_vault_keys.py` (KV v1, rutas `kv/data/<did>`) · 2.0 · 2026-12-03 — tenant destino como parámetro, paso de usuarios (`build_users.py`), consultas de exportación corregidas, token de Vault, `bound`/`custody_mode` del EBW actual. 1.x — migración DOME SBX → STG (julio de 2026)
 
 ---
 
@@ -18,7 +18,7 @@ Por eso la migración crea primero las cuentas, con el email de Keycloak, y desp
 2. Crea su passkey (la cuenta migrada no tiene ninguna).
 3. Ve sus credenciales migradas y puede presentarlas: la clave está en `holder_key` y el tenant tiene custodia en servidor (`wallet_mode = server`, `key_manager = db`).
 
-Las credenciales `LEARCredentialMachine` no tienen clave de holder: se migran solo a `wallet_credential`, con `holder_key_id = NULL` y `bound = FALSE`.
+Las credenciales `LEARCredentialMachine` y `gx:LabelCredential` no tienen clave de holder en el Vault: se migran solo a `wallet_credential`, con `holder_key_id = NULL`, `bound = FALSE`, `custody_mode = NULL` y `passkey_id = NULL` (sección 4.4). El EBW las lista en cualquier sesión del usuario, pero el wallet no puede presentarlas: para presentar necesita la clave del titular.
 
 ---
 
@@ -168,13 +168,26 @@ Si ya existe una cuenta con el mismo email (por ejemplo, alguien que se registr�
 
 ### 4.4 Generar SQL de claves y credenciales
 
-Antes, comparar `_ISSUER_METADATA` de `generate_migration.py` con `credential_configurations_supported` del `/.well-known/openid-credential-issuer` del issuer de origen. Se copió del issuer de DOME SBX; si el de origen difiere, actualizarlo.
+Antes, comparar `_ISSUER_METADATA` de `generate_migration.py` con `credential_configurations_supported` del `/.well-known/openid-credential-issuer` del issuer de origen. Se copió del issuer de DOME SBX y de su código (`in2-issuer-core-api`, `CredentialIssuerMetadataServiceImpl`): `LEARCredentialEmployee`, `LEARCredentialMachine` y `gx:LabelCredential`. Si el de origen difiere, actualizarlo. Importa sobre todo `cryptographic_binding_methods_supported`: decide el `kid` de las credenciales sin clave (ver abajo).
 
 ```bash
 python generate_migration.py --tenant dome-dev2
 ```
 
-Solo migra las credenciales `VALID` de usuarios con cuenta en `migrated_users.csv`. Con clave en el Vault → `holder_key` + `wallet_credential` (`bound = TRUE`, `custody_mode = 'server'`); máquina → solo `wallet_credential` (`bound = FALSE`). Revisar `skipped.csv` antes de continuar (sección 6).
+Solo migra las credenciales `VALID` de usuarios con cuenta en `migrated_users.csv`:
+
+| Credencial | Se escribe | `holder_key_id` | `bound` | `custody_mode` | `passkey_id` | `kid` |
+|---|---|---|---|---|---|---|
+| Con clave en el Vault (persona) | `holder_key` + `wallet_credential` | clave migrada | `TRUE` | `'server'` | `NULL` | `cnf.kid` → `sub` (`did:key`) → `did_key` |
+| `LEARCredentialMachine` sin clave | solo `wallet_credential` | `NULL` | `FALSE` | `NULL` | `NULL` | `cnf.kid` → `sub` (`did:key`) → `did_key` |
+| `gx:LabelCredential` sin clave | solo `wallet_credential` | `NULL` | `FALSE` | `NULL` | `NULL` | `''` (vacío, no `NULL`) |
+| Cualquier otra sin clave | nada: `skipped.csv` | | | | | |
+
+`credential_config_id` y `credential_type` son el tipo concreto (`LEARCredentialEmployee`, `LEARCredentialMachine`, `gx:LabelCredential`), que es también el identificador de configuración del issuer de DOME. `issuer_metadata` es la entrada de ese tipo en `_ISSUER_METADATA`.
+
+Por qué la label va así: son los valores que guarda el EBW cuando recibe una label por la vía normal. Su configuración en el issuer no tiene métodos de vinculación (`cryptographic_binding_methods_supported`): el wallet la pide sin prueba de posesión y no envía `holderKid`, y el EBW guarda `kid = ''` y, como el JWT no tiene `cnf`, `bound = FALSE`, sin custodia ni passkey. El EBW la muestra en cualquier sesión del usuario, también con custodia por passkey. El wallet **no** puede presentarla: el flujo OID4VP exige la clave del titular (`cnf` o `did:key` del mandatario) y la label no tiene. En DOME la label se entrega a la `response_uri` del marketplace; en el wallet queda solo para consulta.
+
+Revisar `skipped.csv` antes de continuar (sección 6).
 
 ### 4.5 Ejecutar los SQL, en este orden
 
@@ -205,11 +218,18 @@ LEFT JOIN "dome-dev2_business_wallet".holder_key hk ON hk.key_id = wc.holder_key
 WHERE wc.holder_key_id IS NOT NULL AND (hk.key_id IS NULL OR hk.holder_id <> wc.user_id::text);
 -- Debe ser 0
 
--- 3. Custodia: persona → bound + server; máquina → sin clave ni custodia
-SELECT holder_key_id IS NOT NULL AS persona, bound, custody_mode, COUNT(*)
+-- 3. Custodia: persona → bound + server; sin clave (máquina y label) → sin custodia ni passkey
+SELECT holder_key_id IS NOT NULL AS persona, bound, custody_mode, passkey_id IS NULL AS sin_passkey, COUNT(*)
 FROM "dome-dev2_business_wallet".wallet_credential
+GROUP BY 1, 2, 3, 4;
+-- Solo (true, true, server, true) y (false, false, NULL, true)
+
+-- 3b. kid de las credenciales sin clave: '' en las label, un did:key en las de máquina
+SELECT credential_config_id, kid = '' AS kid_vacio, kid LIKE 'did:key:%' AS kid_did_key, COUNT(*)
+FROM "dome-dev2_business_wallet".wallet_credential
+WHERE holder_key_id IS NULL
 GROUP BY 1, 2, 3;
--- Solo (true, true, server) y (false, false, NULL)
+-- gx:LabelCredential → (true, false); LEARCredentialMachine → (false, true)
 
 -- 4. Claves del tenant y de 32 bytes
 SELECT tenant_id, COUNT(*), COUNT(*) FILTER (WHERE octet_length(private_key) <> 32) AS mal_tamano
@@ -217,13 +237,14 @@ FROM "dome-dev2_business_wallet".holder_key
 GROUP BY tenant_id;
 -- Un solo tenant_id (dome-dev2) y mal_tamano = 0
 
--- 5. Distribución por tipo
-SELECT credential_config_id, COUNT(*)
+-- 5. Distribución por tipo (debe cuadrar con el resumen de generate_migration.py)
+SELECT credential_config_id, bound, COUNT(*)
 FROM "dome-dev2_business_wallet".wallet_credential
-GROUP BY credential_config_id;
+GROUP BY 1, 2
+ORDER BY 1, 2;
 ```
 
-Prueba funcional con un usuario migrado: entrar en el wallet del tenant con su email, introducir el código, crear la passkey y comprobar que ve sus credenciales y puede presentar una.
+Prueba funcional con un usuario migrado: entrar en el wallet del tenant con su email, introducir el código, crear la passkey y comprobar que ve sus credenciales y puede presentar una con clave. Con un usuario que tenga labels (en DOME DEV2, usuarios de QA): comprobar que las ve y abre su detalle. No intentar presentarlas: el wallet responde que falta la clave del titular (sección 4.4).
 
 ---
 
@@ -237,10 +258,11 @@ Prueba funcional con un usuario migrado: entrar en el wallet del tenant con su e
 | `credential_status='REVOKED'` | Credencial revocada | Ninguna |
 | `credential_status='ISSUED'` | En proceso de emisión, nunca completada | Revisar si alguna debe migrarse |
 | `Usuario sin cuenta migrada` | Su usuario no está en `migrated_users.csv` (excluido, sin email, o no encontrado en Keycloak) | Confirmar que es intencionado |
-| `vault_key_found=False` | Credencial de persona sin clave en el Vault | Investigar si debería tenerla |
+| `vault_key_found=False (tipo con clave del titular)` | Credencial de un tipo que necesita la clave del titular (no es `LEARCredentialMachine` ni `gx:LabelCredential`) sin clave en el Vault | Investigar si debería tenerla; sin clave no se puede presentar |
 | `jwk_d vacío` | Entrada en el Vault sin clave privada (datos corruptos) | Revisar en el Vault de origen |
 | `Campos NOT NULL vacíos: credential_raw` | Sin JWT en `credential_data` (credenciales v1 pre-JWT) | No migrable sin JWT |
 | `Campos NOT NULL vacíos: kid,issuer,...` | JWT no parseable o campos no extraíbles | Revisar JWT en BD origen |
+| `Campos NOT NULL vacíos (<tipo>): ...` | Credencial sin clave (`LEARCredentialMachine` o `gx:LabelCredential`) con campos no extraíbles. En la label no se exige `kid` (es `''`); sí `issuer` e `issuance_date` | Revisar JWT en BD origen |
 
 `users_skipped.csv` (usuarios): otro realm, cuenta de servicio, deshabilitado, sin email utilizable, fuera de `--only`, en `--exclude`, sin credenciales `VALID` (`--with-credentials-only`) o email duplicado.
 
@@ -306,7 +328,7 @@ DROP TABLE "dome-dev2_business_wallet".migration_wallet_user;
 2. python joiner.py --realm <realm_id>                         → unified_data.csv
 3. Decidir qué usuarios migrar (4.3)
 4. python build_users.py --tenant <slug> --realm <realm_id> …  → migration_users.sql, migrated_users.csv
-5. Comprobar _ISSUER_METADATA (4.4)
+5. Comprobar _ISSUER_METADATA, también la entrada de gx:LabelCredential (4.4)
 6. python generate_migration.py --tenant <slug>                → migration_private_keys.sql, migration_credentials.sql, rollback.sql
 7. Revisar users_skipped.csv y skipped.csv
 8. psql: migration_users.sql → migration_private_keys.sql → migration_credentials.sql

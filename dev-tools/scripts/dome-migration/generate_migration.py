@@ -12,6 +12,11 @@ Only credentials whose user gets an account (migrated_users.csv) are migrated:
 user_id and holder_id are NOT NULL and resolved from the account by email, so
 a credential of a user left out would make its whole file fail.
 
+Credentials with their holder key in the Vault get a holder_key and a bound
+wallet_credential (custody_mode 'server'). Keyless types (_KEYLESS_TYPES:
+LEARCredentialMachine, gx:LabelCredential) get only an unbound wallet_credential;
+any other credential without a Vault key is skipped.
+
 Usage:
   python generate_migration.py --tenant dome-dev2
 """
@@ -38,12 +43,16 @@ BATCH_SIZE        = 50
 _GENERIC_VC_TYPES = {'VerifiableCredential', 'VerifiablePresentation',
                      'VerifiableAttestation'}
 
-# issuer_metadata per credential type — sourced from:
+# issuer_metadata per credential configuration id — sourced from:
 # GET https://issuer.dome-marketplace-sbx.org/.well-known/openid-credential-issuer
-# Field: credential_configurations_supported.<type>
+# Field: credential_configurations_supported.<id>
+# The keys are the configuration ids of the DOME v2 issuer (in2-issuer-core-api,
+# CredentialIssuerMetadataServiceImpl), serialized with NON_NULL: a configuration
+# without binding has no cryptographic_binding_methods_supported nor
+# proof_types_supported at all.
 # Check it against the source environment's issuer before each migration (runbook §4.4).
-_ISSUER_METADATA: dict[str, str] = {
-    'LEARCredentialEmployee': json.dumps({
+_ISSUER_METADATA: dict[str, dict] = {
+    'LEARCredentialEmployee': {
         'format': 'jwt_vc_json',
         'scope': 'lear_credential_employee',
         'cryptographic_binding_methods_supported': ['did:key'],
@@ -54,8 +63,8 @@ _ISSUER_METADATA: dict[str, str] = {
         'proof_types_supported': {
             'jwt': {'proof_signing_alg_values_supported': ['ES256']},
         },
-    }, separators=(',', ':')),
-    'LEARCredentialMachine': json.dumps({
+    },
+    'LEARCredentialMachine': {
         'format': 'jwt_vc_json',
         'scope': 'lear_credential_machine',
         'cryptographic_binding_methods_supported': ['did:key'],
@@ -66,8 +75,27 @@ _ISSUER_METADATA: dict[str, str] = {
         'proof_types_supported': {
             'jwt': {'proof_signing_alg_values_supported': ['ES256']},
         },
-    }, separators=(',', ':')),
+    },
+    'gx:LabelCredential': {
+        'format': 'jwt_vc_json',
+        'scope': 'gx:LabelCredential',
+        'credential_signing_alg_values_supported': ['ES256'],
+        'credential_definition': {
+            'type': ['VerifiableCredential', 'gx:LabelCredential'],
+        },
+    },
 }
+
+# Credential types migrated without a holder key: they have no key in the Vault by
+# design, so only their wallet_credential row is written (holder_key_id NULL,
+# bound FALSE, custody_mode NULL, passkey_id NULL), as the EBW stores an
+# attestation without cnf and without holder key (StoreCredentialWorkflow).
+#   LEARCredentialMachine — the key belongs to the machine, not to the wallet.
+#   gx:LabelCredential    — issued without holder binding (its configuration has
+#                           no binding methods): the wallet requests it without
+#                           proof, so it sends no holderKid and the EBW stores kid ''.
+# Any other type without a Vault key is skipped (vault_key_found=False).
+_KEYLESS_TYPES = ('LEARCredentialMachine', 'gx:LabelCredential')
 
 # ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -153,11 +181,37 @@ def decode_jwt_payload(jwt_str: str) -> dict:
         return {}
 
 
-def _is_machine_credential(row: dict) -> bool:
-    """Return True if LEARCredentialMachine is among the credential types."""
+def _keyless_type(row: dict) -> str:
+    """
+    Return the keyless type (see _KEYLESS_TYPES) among the credential types of
+    the row, or '' when it has none.
+    """
     raw = (row.get('credential_type') or '').strip()
-    types = [t.strip() for t in raw.strip('{}').split(',') if t.strip()]
-    return 'LEARCredentialMachine' in types
+    types = {t.strip() for t in raw.strip('{}').split(',') if t.strip()}
+    return next((t for t in _KEYLESS_TYPES if t in types), '')
+
+
+def _binds_holder(credential_config_id: str) -> bool:
+    """
+    Whether the issuer configuration of this type declares holder binding.
+    Without it the wallet requests the credential without proof and sends no
+    holderKid, so the EBW stores kid '' (CredentialIssuanceController).
+    Unknown types are treated as bound, so their kid stays required.
+    """
+    metadata = _ISSUER_METADATA.get(credential_config_id)
+    if metadata is None:
+        return True
+    return bool(metadata.get('cryptographic_binding_methods_supported'))
+
+
+def _resolve_kid(row: dict, jwt_f: dict, credential_config_id: str) -> str:
+    """
+    kid as the EBW would store it: '' for a type issued without holder binding;
+    otherwise the JWT cnf.kid → sub (did:key) → did_key column.
+    """
+    if not _binds_holder(credential_config_id):
+        return ''
+    return jwt_f['kid'] or (row.get('did_key') or '').strip()
 
 
 def extract_credential_type(types) -> str:
@@ -263,15 +317,27 @@ def _missing_not_null_fields(row: dict) -> list[str]:
         return ['credential_raw']
 
     jwt_f = extract_credential_jwt_fields(cred_data, row.get('json_vc') or '')
-    kid           = jwt_f['kid']           or (row.get('did_key') or '').strip()
     issuer        = jwt_f['issuer']
     issuance_date = jwt_f['issuance_date']
+    checks = [('issuer', issuer), ('issuance_date', issuance_date)]
+    # kid is NOT NULL but '' is a valid value: it is only missing when the type
+    # binds the holder and no key id can be extracted.
+    config_id = _credential_config_id(row, jwt_f)
+    if _binds_holder(config_id):
+        checks.insert(0, ('kid', _resolve_kid(row, jwt_f, config_id)))
 
-    missing = []
-    for name, val in [('kid', kid), ('issuer', issuer), ('issuance_date', issuance_date)]:
-        if not val:
-            missing.append(name)
-    return missing
+    return [name for name, val in checks if not val]
+
+
+def _credential_config_id(row: dict, jwt_f: dict) -> str:
+    """
+    credential_config_id (and credential_type) of the row: the first non-generic
+    type of the JWT vc.type, else of the source credential_type column.
+    For DOME it is also the configuration id of the v2 issuer (_ISSUER_METADATA).
+    """
+    return (jwt_f['credential_type']
+            or extract_credential_type(row.get('credential_type') or '')
+            or 'LEARCredentialEmployee')
 
 
 def load_unified_data(filepath: str) -> list[dict]:
@@ -327,8 +393,11 @@ def build_wallet_credential_insert(target: Target, row: dict, holder_key_sql: st
       holder_key_id   ← subquery on holder_key.credential_id (resolved at run time)
       credential_raw  ← credential_data JWT string, or NULL for old credentials
       format          ← 'jwt_vc_json'
-      credential_config_id ← cred_type (LEARCredentialEmployee or LEARCredentialMachine)
-      kid             ← JWT payload cnf.kid → sub → did_key column
+      credential_config_id ← first non-generic type from vc.type, the configuration id
+                        of the DOME v2 issuer (LEARCredentialEmployee,
+                        LEARCredentialMachine, gx:LabelCredential)
+      kid             ← '' when the type's configuration has no holder binding
+                        (gx:LabelCredential); else JWT cnf.kid → sub → did_key column
       credential_type ← first non-generic type from vc.type
       vct             ← NULL
       issuer          ← JWT payload iss → json_vc issuer
@@ -336,13 +405,14 @@ def build_wallet_credential_insert(target: Target, row: dict, holder_key_sql: st
       issuance_date   ← JWT vc.validFrom / issuanceDate
       expiration_date ← JWT vc.validUntil / expirationDate
       status          ← 'VALID'
-      issuer_metadata ← NULL
+      issuer_metadata ← _ISSUER_METADATA[credential_config_id], NULL for unknown types
       created_at      ← real credential creation date
       updated_at      ← NOW()
-      bound           ← TRUE with a holder key (person), FALSE without (machine)
+      bound           ← TRUE with a holder key (person), FALSE without (keyless types)
       custody_mode    ← 'server' when bound: the key is in holder_key (db key manager);
                         NULL when not bound, as the EBW stores it
-      passkey_id      ← NULL (column default): server custody binds no passkey
+      passkey_id      ← NULL (column default): server custody binds no passkey and
+                        the EBW records no passkey for an unbound attestation
     """
     cred_id    = _clean_uuid((row.get('credential_id') or '').strip())
     user_email = (row.get('user_email')            or row.get('mandatee_email') or '').strip().lower()
@@ -353,14 +423,14 @@ def build_wallet_credential_insert(target: Target, row: dict, holder_key_sql: st
 
     jwt_f = extract_credential_jwt_fields(cred_data, row.get('json_vc') or '')
 
-    kid             = jwt_f['kid']             or (row.get('did_key')         or '').strip()
+    cred_type       = _credential_config_id(row, jwt_f)
+    kid             = _resolve_kid(row, jwt_f, cred_type)
     issuer          = jwt_f['issuer']          or (row.get('issuer')          or '').strip()
     subject         = jwt_f['subject']         or (row.get('did_key')         or '').strip()
     issuance_date   = jwt_f['issuance_date']   or (row.get('issuance_date')   or '').strip()
     expiration_date = jwt_f['expiration_date'] or (row.get('expiration_date') or '').strip()
-    cred_type       = (jwt_f['credential_type']
-                       or extract_credential_type(row.get('credential_type') or '')
-                       or 'LEARCredentialEmployee')
+    # kid is NOT NULL: an empty kid is the literal '' (as the EBW stores it), never NULL
+    kid_sql         = f"'{escape_sql(kid)}'"
 
     credential_raw_sql = f"'{escape_sql(cred_data)}'" if cred_data else 'NULL'
     created_at_sql     = f"'{escape_sql(created_at)}'" if created_at else 'NOW()'
@@ -377,9 +447,10 @@ def build_wallet_credential_insert(target: Target, row: dict, holder_key_sql: st
     bound_sql        = 'TRUE' if bound else 'FALSE'
     custody_mode_sql = "'server'" if bound else "NULL"
 
-    raw_metadata = _ISSUER_METADATA.get(cred_type)
+    metadata = _ISSUER_METADATA.get(cred_type)
     issuer_metadata_sql = (
-        f"'{escape_sql(raw_metadata)}'::jsonb" if raw_metadata else 'NULL'
+        f"'{escape_sql(json.dumps(metadata, separators=(',', ':')))}'::jsonb"
+        if metadata else 'NULL'
     )
 
     return (
@@ -395,7 +466,7 @@ def build_wallet_credential_insert(target: Target, row: dict, holder_key_sql: st
         f"  {credential_raw_sql},\n"
         "  'jwt_vc_json',\n"
         f"  '{escape_sql(cred_type)}',\n"
-        f"  {_sql_str(kid)},\n"
+        f"  {kid_sql},\n"
         f"  '{escape_sql(cred_type)}',\n"
         "  NULL,\n"
         f"  {_sql_str(issuer)},\n"
@@ -435,14 +506,17 @@ def write_sql(inserts: list[str], filepath: str, title: str) -> None:
         f.write('\nCOMMIT;\n')
 
 
-def write_rollback_sql(target: Target, cred_ids: list[str], hk_cred_ids: list[str]) -> None:
+def write_rollback_sql(target: Target, cred_ids: list[str], hk_cred_ids: list[str],
+                       n_keyless: dict[str, int]) -> None:
     """
     Write rollback.sql with exact DELETE statements for rows inserted by this
     migration run.  Uses the actual UUIDs so no manual extraction is needed.
+    Keyless credentials (_KEYLESS_TYPES) are in Step 1 only: they have no holder_key.
     """
     def _id_list(ids: list[str]) -> str:
         return ',\n    '.join(f"'{escape_sql(i)}'" for i in ids) or "''"
 
+    keyless_summary = ', '.join(f'{t}: {n}' for t, n in n_keyless.items())
     with open(OUTPUT_ROLLBACK, 'w', encoding='utf-8') as f:
         f.write('-- ==============================================================\n')
         f.write('-- rollback.sql\n')
@@ -450,10 +524,12 @@ def write_rollback_sql(target: Target, cred_ids: list[str], hk_cred_ids: list[st
         f.write('-- Reverts ONLY the rows inserted by this migration run.\n')
         f.write('-- Execute holder_key DELETE after wallet_credential DELETE.\n')
         f.write('-- Then rollback_users.sql (build_users.py) removes the unused accounts.\n')
+        f.write(f'-- Credentials: {len(cred_ids)} (with holder key: {len(hk_cred_ids)};'
+                f' without holder key: {keyless_summary})\n')
         f.write('-- ==============================================================\n\n')
         f.write('BEGIN;\n\n')
 
-        f.write('-- Step 1: remove migrated credentials\n')
+        f.write('-- Step 1: remove migrated credentials (with and without holder key)\n')
         f.write(f"DELETE FROM {target.table('wallet_credential')}\nWHERE id IN (\n    ")
         f.write(_id_list(cred_ids))
         f.write('\n);\n\n')
@@ -476,19 +552,21 @@ def write_skipped(rows: list[dict], base_fieldnames: list[str]) -> None:
 # ─── summary ─────────────────────────────────────────────────────────────────
 
 def _print_summary(total_rows: int, valid_rows: int, n_hk: int,
-                   n_cred: int, n_machine: int, n_skipped: int,
+                   n_cred: int, n_keyless: dict[str, int], n_skipped: int,
                    skip_reasons: dict) -> None:
-    n_person = n_cred - n_machine
+    n_person = n_cred - sum(n_keyless.values())
     print()
     print('=' * 62)
     print('RESUMEN DE MIGRACIÓN')
     print('=' * 62)
     print(f'  Total filas leídas                        : {total_rows:>6}')
-    print(f'  Credenciales con status VALID             : {valid_rows:>6}')
-    print(f'  INSERTs holder_key  (migration_private_keys.sql)       : {n_hk:>6}')
+    print(f'  Credenciales migradas (VALID)             : {valid_rows:>6}')
+    print(f'  INSERTs holder_key (migration_private_keys.sql) : {n_hk:>6}')
     print(f'  INSERTs wallet_credential (total)         : {n_cred:>6}')
-    print(f'    · persona  (holder_key via subquery)    : {n_person:>6}')
-    print(f'    · máquina  (holder_key_id = NULL)       : {n_machine:>6}')
+    print(f'    · con clave del titular (bound, server) : {n_person:>6}')
+    for keyless_type, count in n_keyless.items():
+        label = f'sin clave: {keyless_type}'
+        print(f'    · {label:<36}  : {count:>6}')
     print(f'  Total skipped                             : {n_skipped:>6}')
     if skip_reasons:
         print()
@@ -520,7 +598,7 @@ def run_from_unified_data(target: Target) -> None:
     rollback_hk_ids:   list[str] = []
     total_rows = len(unified_rows)
     valid_rows = 0
-    n_machine  = 0
+    n_keyless: dict[str, int] = {t: 0 for t in _KEYLESS_TYPES}
 
     for row in unified_rows:
         status = (row.get('credential_status') or '').strip()
@@ -544,24 +622,25 @@ def run_from_unified_data(target: Target) -> None:
         )
 
         if not has_vault_key:
-            if _is_machine_credential(row):
-                # Machine credentials never have a vault key — only credential row, holder_key_id = NULL
+            keyless = _keyless_type(row)
+            if keyless:
+                # Keyless types never have a vault key: only the credential row, holder_key_id = NULL
                 missing = _missing_not_null_fields(row)
                 if missing:
-                    reason = f'Campos NOT NULL vacíos: {", ".join(missing)}'
+                    reason = f'Campos NOT NULL vacíos ({keyless}): {", ".join(missing)}'
                     skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
                     skipped_rows.append({**row, 'skip_reason': reason})
                     continue
                 valid_rows += 1
-                n_machine  += 1
+                n_keyless[keyless] += 1
                 cred_id_clean = _clean_uuid((row.get('credential_id') or '').strip())
                 cred_inserts.append(build_wallet_credential_insert(target, row, holder_key_sql='NULL'))
                 rollback_cred_ids.append(cred_id_clean)
                 continue
 
-            # Non-machine VALID without vault key → skip with explanation
+            # Any other type needs its holder key: without it, skip with explanation
             if (row.get('vault_key_found') or '').strip() != 'True':
-                reason = 'vault_key_found=False'
+                reason = 'vault_key_found=False (tipo con clave del titular)'
             else:
                 reason = 'jwk_d vacío (entrada en vault sin clave privada)'
             skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
@@ -601,7 +680,7 @@ def run_from_unified_data(target: Target) -> None:
               f"Migration: credentials → {target.table('wallet_credential')}")
     print(f'[output] {OUTPUT_CREDS_SQL} escrito con {len(cred_inserts)} INSERT(s).')
 
-    write_rollback_sql(target, rollback_cred_ids, rollback_hk_ids)
+    write_rollback_sql(target, rollback_cred_ids, rollback_hk_ids, n_keyless)
     print(f'[output] {OUTPUT_ROLLBACK} escrito con {len(rollback_cred_ids)} credencial(es).')
 
     if skipped_rows:
@@ -610,7 +689,7 @@ def run_from_unified_data(target: Target) -> None:
         print(f'[output] {SKIPPED_CSV} escrito con {len(skipped_rows)} fila(s).')
 
     _print_summary(total_rows, valid_rows, len(hk_inserts),
-                   len(cred_inserts), n_machine, len(skipped_rows), skip_reasons)
+                   len(cred_inserts), n_keyless, len(skipped_rows), skip_reasons)
 
 
 # ─── entry point ─────────────────────────────────────────────────────────────
