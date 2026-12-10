@@ -32,10 +32,12 @@ UNIFIED_DATA_FILE = 'unified_data.csv'
 # varios realms: se prefiere el usuario de este realm frente a duplicados de
 # otros realms. build_users.py recibe el mismo valor.
 #
-# Cómo obtenerlo:
-#   SELECT id, name FROM realm;   (en la BD Keycloak origen)
+# Cómo obtenerlo: el id del realm DEL WALLET (dome-wallet), no el del Issuer:
+#   SELECT id, name FROM realm;   (BD de Keycloak origen; en DOME, base de datos iam)
 #
-# SBX (migración de julio de 2026): 'bf013390-0d36-4d69-b775-b8b47a4df472'
+# DOME: dome-wallet = '1d7923ea-e8dc-4c82-9987-7ced04a507e1' (DEV2, 2026-12-10).
+# 'bf013390-0d36-4d69-b775-b8b47a4df472', el valor fijado en la migración de SBX,
+# es el realm dome-issuer: no usarlo.
 TARGET_REALM = ''
 
 UNIFIED_DATA_COLUMNS = [

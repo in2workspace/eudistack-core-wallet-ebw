@@ -4,7 +4,7 @@
 **Sistema destino:** EUDIStack EBW — schema `<tenant>_business_wallet` (DOME SBX: `dome_business_wallet`; DOME DEV2: `dome-dev2_business_wallet`)
 **Tablas destino:** `wallet_user`, `holder_key`, `wallet_credential`
 **Tipos de credencial:** `LEARCredentialEmployee`, `LEARCredentialMachine`
-**Revisión:** 2.1 · 2026-12-03 — exportación del Vault con `export_vault_keys.py` (KV v1, rutas `kv/data/<did>`) · 2.0 · 2026-12-03 — tenant destino como parámetro, paso de usuarios (`build_users.py`), consultas de exportación corregidas, token de Vault, `bound`/`custody_mode` del EBW actual. 1.x — migración DOME SBX → STG (julio de 2026)
+**Revisión:** 2.2 · 2026-12-10 — Keycloak en otra base de datos (`iam`) y realm del wallet (`dome-wallet`), no el de SBX (era `dome-issuer`); `\copy` en una sola línea · 2.1 · 2026-12-03 — exportación del Vault con `export_vault_keys.py` (KV v1, rutas `kv/data/<did>`) · 2.0 · 2026-12-03 — tenant destino como parámetro, paso de usuarios (`build_users.py`), consultas de exportación corregidas, token de Vault, `bound`/`custody_mode` del EBW actual. 1.x — migración DOME SBX → STG (julio de 2026)
 
 ---
 
@@ -103,31 +103,34 @@ vault kv get -format=json kv/data/<did:key>   # .data.data["<did:key>"] es el JW
 
 #### credentials.csv — credenciales
 
-BD del wallet de origen · schema `wallet` · tabla `credential`. Los nombres de columna son los que lee `joiner.py`: no renombrarlos.
+BD del wallet de origen · schema `wallet` · tabla `credential` (DEV2: base de datos `identity`, usuario `identity_wallet`). Los nombres de columna son los que lee `joiner.py`: no renombrarlos.
+
+En `psql`, un comando con barra invertida (`\copy`, `\cd`…) termina al final de la línea: cada `\copy` va en una sola línea y se pega solo, sin más comandos detrás. `SET default_transaction_read_only = on;` al abrir la sesión impide escribir en el origen por error.
 
 ```sql
-\COPY (
-    SELECT id, credential_id, user_id, credential_type, credential_status,
-           credential_format, credential_data, json_vc, created_at, updated_at
-    FROM wallet.credential
-) TO 'credentials.csv' WITH CSV HEADER;
+\copy (SELECT id, credential_id, user_id, credential_type, credential_status, credential_format, credential_data, json_vc, created_at, updated_at FROM wallet.credential) TO 'credentials.csv' WITH CSV HEADER
 ```
 
 #### user_entity.csv — usuarios de Keycloak
 
-BD de Keycloak · tabla `user_entity`. Primero, el `realm_id` del realm del wallet (DEV2: `dome-wallet`):
+BD de Keycloak · tabla `user_entity`, esquema `public`. Es **otra base de datos** que la del wallet, aunque esté en el mismo servidor (DEV2: base de datos `iam`, usuario `iam_keycloak`; la del wallet y el Issuer es `identity`).
+
+Keycloak tiene varios realms y hay que tomar el **del wallet**, no el del Issuer:
 
 ```sql
-SELECT id, name FROM realm;
+SELECT id, name FROM realm ORDER BY name;
 ```
 
+| Realm (DEV2) | `realm_id` | Uso |
+|---|---|---|
+| `dome-wallet` | `1d7923ea-e8dc-4c82-9987-7ced04a507e1` | **El que se migra**: usuarios del wallet |
+| `dome-issuer` | `bf013390-0d36-4d69-b775-b8b47a4df472` | Usuarios del Issuer legacy: no se migra |
+| `master` | — | Administración de Keycloak: no se migra |
+
+El valor que `joiner.py` tenía fijado en la migración de SBX (`bf013390-…`) es el del realm `dome-issuer`, no el del wallet (los realms se importan con los mismos identificadores en todos los entornos). En SBX no tuvo efecto práctico: el enlace se hace primero por `user_id` y el realm solo desempata por correo, con el mismo correo migrado. No reutilizarlo.
+
 ```sql
-\COPY (
-    SELECT id, email, email_verified, enabled, username, first_name, last_name,
-           realm_id, created_timestamp, service_account_client_link
-    FROM user_entity
-    WHERE realm_id = '<realm_id>'
-) TO 'user_entity.csv' WITH CSV HEADER;
+\copy (SELECT id, email, email_verified, enabled, username, first_name, last_name, realm_id, created_timestamp, service_account_client_link FROM user_entity WHERE realm_id = (SELECT id FROM realm WHERE name = 'dome-wallet')) TO 'user_entity.csv' WITH CSV HEADER
 ```
 
 Colocar los tres CSV en el mismo directorio.
@@ -138,7 +141,7 @@ Colocar los tres CSV en el mismo directorio.
 python joiner.py --realm <realm_id>
 ```
 
-`--realm` (o `$KEYCLOAK_REALM_ID`) desempata cuando un mismo email aparece en varios realms. La salida resume cuántas credenciales hay, cuántas son `VALID`, cuántas tienen clave en el Vault y a cuántas se les encontró usuario (por `user_id`, por email o por username).
+`<realm_id>` es el del realm del wallet (`dome-wallet`, sección 4.1). `--realm` (o `$KEYCLOAK_REALM_ID`) desempata cuando un mismo email aparece en varios realms. La salida resume cuántas credenciales hay, cuántas son `VALID`, cuántas tienen clave en el Vault y a cuántas se les encontró usuario (por `user_id`, por email o por username).
 
 Revisar `unified_data.csv`. Columnas clave:
 - `vault_key_found` — `True` si existe clave en el Vault para esa credencial
