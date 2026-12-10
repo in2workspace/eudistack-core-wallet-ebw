@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **EUD-390 — Dockerfile**: `ARG ENABLE_AUDIT`, empty by default (Gradle decides by the credentials), passed to Gradle as `-PenableAudit` only when it has a value. `GITHUB_ACTOR` and `GITHUB_TOKEN` stay empty by default and only in the build stage. `SKIP_TESTS=true` also skips `auditTest`.
 - **EUD-390 — CI**: the shared workflows of `eudistack-devops-workflows` build every PR in public mode without any secret (an import of `com.eudistack.auditoria` in `src/main` or `src/test` fails it) and in full mode only on PRs of this repository; `cd-dev.yml` and `release.yml` pass `enable-audit: true`, so DEV, STG and PRO images are built with the starter and their JAR is checked before it is published.
 
-**Deploy note (EUD-390):** merge the shared workflows first and point `pr.yml`, `cd-dev.yml`, `release.yml` and `codeql.yml` at their merge commit (they point at the branch `feature/EUD-390-audit-source-sets` until then). `AUDIT_REQUIRED=true` goes to DEV and STG through the IaC once the new image runs there. Import the project in the IDE with `enableAudit=true` (credentials in `~/.gradle/gradle.properties`) to see `src/audit`.
+**Deploy note (EUD-390):** the shared workflows are merged (in2workspace/eudistack-devops-workflows#7) and `pr.yml`, `cd-dev.yml`, `release.yml` and `codeql.yml` point at their merge commit `9c891b0`. `AUDIT_REQUIRED=true` goes to DEV and STG through the IaC once the new image runs there. Import the project in the IDE with `enableAudit=true` (credentials in `~/.gradle/gradle.properties`) to see `src/audit`.
 
 ### Added (EUD-334, version 2.4.0)
 

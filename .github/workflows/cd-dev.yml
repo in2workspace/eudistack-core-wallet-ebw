@@ -19,12 +19,12 @@ permissions:
 
 jobs:
   analyze:
-    uses: in2workspace/eudistack-devops-workflows/.github/workflows/common-codeql-java.yml@feature/EUD-390-audit-source-sets
+    uses: in2workspace/eudistack-devops-workflows/.github/workflows/common-codeql-java.yml@9c891b0fb61301cdac1c273b2feedf0ac8d1ba71
     secrets:
       PACKAGES_READ_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN }}
 
   deploy:
-    uses: in2workspace/eudistack-devops-workflows/.github/workflows/ecs-api-cd-dev.yml@feature/EUD-390-audit-source-sets
+    uses: in2workspace/eudistack-devops-workflows/.github/workflows/ecs-api-cd-dev.yml@9c891b0fb61301cdac1c273b2feedf0ac8d1ba71
     with:
       # DT-002 AD-12: the image is built with the audit starter and checked before it is published
       enable-audit: true
