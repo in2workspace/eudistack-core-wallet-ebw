@@ -4,7 +4,7 @@
 **Sistema destino:** EUDIStack EBW — schema `<tenant>_business_wallet` (DOME SBX: `dome_business_wallet`; DOME DEV2: `dome-dev2_business_wallet`)
 **Tablas destino:** `wallet_user`, `holder_key`, `wallet_credential`
 **Tipos de credencial:** `LEARCredentialEmployee`, `LEARCredentialMachine`, `gx:LabelCredential`
-**Revisión:** 2.3 · 2026-12-10 — se migran las `gx:LabelCredential` (sin clave, con los valores que guarda el EBW), metadatos del emisor de la label, motivos de skip y validación de las credenciales sin clave · 2.2 · 2026-12-10 — Keycloak en otra base de datos (`iam`) y realm del wallet (`dome-wallet`), no el de SBX (era `dome-issuer`); `\copy` en una sola línea · 2.1 · 2026-12-03 — exportación del Vault con `export_vault_keys.py` (KV v1, rutas `kv/data/<did>`) · 2.0 · 2026-12-03 — tenant destino como parámetro, paso de usuarios (`build_users.py`), consultas de exportación corregidas, token de Vault, `bound`/`custody_mode` del EBW actual. 1.x — migración DOME SBX → STG (julio de 2026)
+**Revisión:** 2.4 · 2026-12-11 — comprobación y vaciado del destino con `empty_target.sql`; `\cd` antes de cada `\copy`; cada SQL con su propia llamada a `psql` y *keepalives* en la conexión · 2.3 · 2026-12-10 — se migran las `gx:LabelCredential` (sin clave, con los valores que guarda el EBW), metadatos del emisor de la label, motivos de skip y validación de las credenciales sin clave · 2.2 · 2026-12-10 — Keycloak en otra base de datos (`iam`) y realm del wallet (`dome-wallet`), no el de SBX (era `dome-issuer`); `\copy` en una sola línea · 2.1 · 2026-12-03 — exportación del Vault con `export_vault_keys.py` (KV v1, rutas `kv/data/<did>`) · 2.0 · 2026-12-03 — tenant destino como parámetro, paso de usuarios (`build_users.py`), consultas de exportación corregidas, token de Vault, `bound`/`custody_mode` del EBW actual. 1.x — migración DOME SBX → STG (julio de 2026)
 
 ---
 
@@ -26,6 +26,7 @@ Las credenciales `LEARCredentialMachine` y `gx:LabelCredential` no tienen clave 
 
 | Archivo | Descripción |
 |---|---|
+| `empty_target.sql` | Antes de importar: cuenta cuentas, claves y credenciales del tenant destino y, con `-v confirm=yes`, borra claves y credenciales si son pruebas descartables |
 | `export_vault_keys.py` | Exporta las claves del Vault de origen |
 | `all_keys.txt` | `did:key` del Vault |
 | `vault_keys.csv` | Export del Vault: `did_key` y componentes JWK (`d`, `x`, `y`, `kty`, `crv`, `alg`) |
@@ -52,7 +53,12 @@ Las credenciales `LEARCredentialMachine` y `gx:LabelCredential` no tienen clave 
 
 - [ ] Python 3.10+ (`python --version`). Sin dependencias externas.
 - [ ] Acceso de lectura a la BD del wallet de origen y a la BD de Keycloak; `kubectl` con el contexto del clúster de origen y permiso para leer el secreto `wallet-vault-unseal-secret` y hacer `exec` en el pod del Vault.
-- [ ] Acceso de escritura a la BD destino (`psql`, pgAdmin o DBeaver).
+- [ ] Acceso de escritura a la BD destino (`psql`, pgAdmin o DBeaver). En `TARGET_DATABASE_URL`, *keepalives* (`&keepalives=1&keepalives_idle=30&keepalives_interval=10&keepalives_count=3`): el RDS corta las conexiones inactivas.
+- [ ] Sin claves ni credenciales en el tenant destino:
+  ```bash
+  psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v schema=dome-dev2_business_wallet -f empty_target.sql
+  ```
+  `holder_key` y `wallet_credential` deben ser 0. Si lo que hay son pruebas descartables, el mismo comando con `-v confirm=yes` las borra. Las cuentas no se borran.
 - [ ] Tenant destino creado en el EBW, con Flyway aplicado y perfil `server` / `db`:
   ```sql
   SELECT wallet_mode, key_manager FROM "dome-dev2_business_wallet".tenant_wallet_profile;
@@ -105,8 +111,11 @@ vault kv get -format=json kv/data/<did:key>   # .data.data["<did:key>"] es el JW
 
 BD del wallet de origen · schema `wallet` · tabla `credential` (DEV2: base de datos `identity`, usuario `identity_wallet`). Los nombres de columna son los que lee `joiner.py`: no renombrarlos.
 
-En `psql`, un comando con barra invertida (`\copy`, `\cd`…) termina al final de la línea: cada `\copy` va en una sola línea y se pega solo, sin más comandos detrás. `SET default_transaction_read_only = on;` al abrir la sesión impide escribir en el origen por error.
+En `psql`, un comando con barra invertida (`\copy`, `\cd`…) termina al final de la línea: cada `\copy` va en una sola línea y se pega solo, sin más comandos detrás. `SET default_transaction_read_only = on;` al abrir la sesión impide escribir en el origen por error. `\copy` escribe en la carpeta de trabajo de `psql`, no en la de la shell: antes, `\cd` a la carpeta de trabajo (sin él, si `psql` está en `/`, falla con *Permission denied*).
 
+```sql
+\cd <carpeta de trabajo>
+```
 ```sql
 \copy (SELECT id, credential_id, user_id, credential_type, credential_status, credential_format, credential_data, json_vc, created_at, updated_at FROM wallet.credential) TO 'credentials.csv' WITH CSV HEADER
 ```
@@ -129,6 +138,11 @@ SELECT id, name FROM realm ORDER BY name;
 
 El valor que `joiner.py` tenía fijado en la migración de SBX (`bf013390-…`) es el del realm `dome-issuer`, no el del wallet (los realms se importan con los mismos identificadores en todos los entornos). En SBX no tuvo efecto práctico: el enlace se hace primero por `user_id` y el realm solo desempata por correo, con el mismo correo migrado. No reutilizarlo.
 
+Es otra sesión de `psql`: repetir el `\cd`.
+
+```sql
+\cd <carpeta de trabajo>
+```
 ```sql
 \copy (SELECT id, email, email_verified, enabled, username, first_name, last_name, realm_id, created_timestamp, service_account_client_link FROM user_entity WHERE realm_id = (SELECT id FROM realm WHERE name = 'dome-wallet')) TO 'user_entity.csv' WITH CSV HEADER
 ```
@@ -198,6 +212,8 @@ psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -f migration_credentials.sql
 ```
 
 Cada fichero es una transacción: si falla una sentencia, no se escribe nada de ese fichero. Todos son re-ejecutables (las cuentas, claves y credenciales que ya existen no se duplican).
+
+Cada fichero con **su propia llamada a `psql`**, como arriba, y no con `\i` desde una sesión abierta. En una sesión compartida, si un fichero falla o se cancela a medias (en la consola de Windows, Ctrl+C cancela la sentencia en curso), su transacción queda abortada y el fichero siguiente se ejecuta dentro de ella y falla también; y entre fichero y fichero la sesión queda inactiva y el RDS puede cortarla. Con `-f` y `ON_ERROR_STOP=1`, cada fichero abre su conexión, se para en el primer error y deshace lo suyo. La contraseña, en `PGPASSWORD` para no escribirla tres veces (en PowerShell: `$env:PGPASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host -AsSecureString 'Contraseña')).Password`).
 
 También se pueden abrir en pgAdmin o DBeaver y ejecutar el contenido completo.
 
@@ -324,6 +340,7 @@ DROP TABLE "dome-dev2_business_wallet".migration_wallet_user;
 ## 9. Orden de ejecución resumido
 
 ```
+0. psql: empty_target.sql → claves y credenciales del tenant destino a 0 (3)
 1. python export_vault_keys.py; exportar credentials.csv y user_entity.csv (4.1)
 2. python joiner.py --realm <realm_id>                         → unified_data.csv
 3. Decidir qué usuarios migrar (4.3)
