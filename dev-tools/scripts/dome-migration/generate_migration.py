@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
 """
 generate_migration.py
-Reads unified_data.csv (preferred) or vault_keys.csv + credentials.csv and writes:
-  migration_private_keys.sql             — INSERTs for dome_business_wallet.holder_key
-  migration_credentials.sql — INSERTs for dome_business_wallet.wallet_credential
-  skipped.csv               — rows that could not be processed
+Reads unified_data.csv (written by joiner.py) and migrated_users.csv (written by
+build_users.py) and writes, for the destination tenant <tenant>_business_wallet:
+  migration_private_keys.sql — INSERTs for holder_key (one transaction)
+  migration_credentials.sql  — INSERTs for wallet_credential (one transaction)
+  rollback.sql               — exact DELETEs of the rows above
+  skipped.csv                — rows that could not be processed
 
-Mode selection (automatic):
-  - unified_data.csv present  → run_from_unified_data()
-  - unified_data.csv absent   → run_from_csv()  (legacy, vault_keys + credentials)
+Only credentials whose user gets an account (migrated_users.csv) are migrated:
+user_id and holder_id are NOT NULL and resolved from the account by email, so
+a credential of a user left out would make its whole file fail.
+
+Usage:
+  python generate_migration.py --tenant dome-dev2
 """
 
+import argparse
 import base64
 import csv
 import json
@@ -18,9 +24,10 @@ import os
 import sys
 from datetime import datetime
 
-VAULT_KEYS_FILE   = 'vault_keys.csv'
-CREDENTIALS_FILE  = 'credentials.csv'
+from migration_target import Target, add_tenant_argument, escape_sql, normalize_email, target_from
+
 UNIFIED_DATA_CSV  = 'unified_data.csv'
+MIGRATED_USERS    = 'migrated_users.csv'
 OUTPUT_SQL        = 'migration_private_keys.sql'
 OUTPUT_CREDS_SQL  = 'migration_credentials.sql'
 OUTPUT_ROLLBACK   = 'rollback.sql'
@@ -34,6 +41,7 @@ _GENERIC_VC_TYPES = {'VerifiableCredential', 'VerifiablePresentation',
 # issuer_metadata per credential type — sourced from:
 # GET https://issuer.dome-marketplace-sbx.org/.well-known/openid-credential-issuer
 # Field: credential_configurations_supported.<type>
+# Check it against the source environment's issuer before each migration (runbook §4.4).
 _ISSUER_METADATA: dict[str, str] = {
     'LEARCredentialEmployee': json.dumps({
         'format': 'jwt_vc_json',
@@ -72,11 +80,6 @@ def base64url_to_b64std(b64url: str) -> str:
     return b64
 
 
-def escape_sql(value: str) -> str:
-    """Escape single quotes for PostgreSQL string literals."""
-    return value.replace("'", "''")
-
-
 def _clean_uuid(value: str) -> str:
     """Strip 'urn:uuid:' prefix if present, returning the bare UUID."""
     return value.removeprefix('urn:uuid:')
@@ -92,15 +95,17 @@ def _sql_ts(value: str) -> str:
     return f"'{escape_sql(value)}'::timestamptz" if value else 'NULL'
 
 
-def _sql_user_lookup(email: str) -> str:
+def _sql_user_lookup(target: Target, email: str) -> str:
     """
-    Return a SQL subquery that resolves an email to the wallet_user UUID.
+    Return a SQL subquery that resolves an email to the wallet_user UUID of the
+    destination tenant. The EBW looks accounts up by lower(email).
     Returns NULL when email is empty.
     """
     if email:
         return (
-            f"(SELECT id FROM wallet_user"
-            f" WHERE email = '{escape_sql(email)}' LIMIT 1)"
+            f"(SELECT id FROM {target.table('wallet_user')}"
+            f" WHERE lower(email) = '{escape_sql(normalize_email(email))}'"
+            f" ORDER BY created_at LIMIT 1)"
         )
     return 'NULL'
 
@@ -269,26 +274,6 @@ def _missing_not_null_fields(row: dict) -> list[str]:
     return missing
 
 
-# ─── vault keys ──────────────────────────────────────────────────────────────
-
-def load_vault_keys(filepath: str) -> dict:
-    """Return { did_key → {d, x, y, kty, crv, alg} } from vault_keys.csv."""
-    keys: dict = {}
-    with open(filepath, newline='', encoding='utf-8-sig') as f:
-        for row in csv.DictReader(f):
-            dk = row['did_key'].strip()
-            if dk:
-                keys[dk] = {
-                    'd':   row['jwk_d'].strip(),
-                    'x':   row['jwk_x'].strip(),
-                    'y':   row['jwk_y'].strip(),
-                    'kty': row['jwk_kty'].strip(),
-                    'crv': row['jwk_crv'].strip(),
-                    'alg': row['jwk_alg'].strip(),
-                }
-    return keys
-
-
 def load_unified_data(filepath: str) -> list[dict]:
     """Load a CSV file and return all rows as a list of dicts."""
     rows: list[dict] = []
@@ -298,94 +283,32 @@ def load_unified_data(filepath: str) -> list[dict]:
     return rows
 
 
-# ─── VC field extraction (legacy mode) ───────────────────────────────────────
-
-def extract_vc_fields(json_vc_str: str) -> dict:
+def build_insert(target: Target, credential_id: str, key: dict, user_email: str) -> str:
     """
-    Parse json_vc and return migration-relevant fields.
-    Path: credentialSubject.mandate.mandatee.id → did:key
-    """
-    result = {
-        'did_key': '', 'mandatee_email': '',
-        'mandatee_first_name': '', 'mandatee_last_name': '',
-        'issuance_date': '', 'expiration_date': '', 'issuer': '',
-    }
-    raw = (json_vc_str or '').strip()
-    if not raw:
-        return result
-    try:
-        vc = json.loads(raw)
-    except json.JSONDecodeError:
-        return result
-
-    try:
-        cs = vc.get('credentialSubject') or vc.get('vc', {}).get('credentialSubject', {})
-        if isinstance(cs, list): cs = cs[0] if cs else {}
-        mandatee = cs['mandate']['mandatee']
-        result['did_key']             = (mandatee.get('id')        or '').strip()
-        result['mandatee_email']      = (mandatee.get('email')      or '').strip()
-        result['mandatee_first_name'] = (mandatee.get('first_name') or '').strip()
-        result['mandatee_last_name']  = (mandatee.get('last_name')  or '').strip()
-    except (KeyError, TypeError, AttributeError):
-        pass
-
-    result['issuance_date']   = str(vc.get('issuanceDate',   '') or '').strip()
-    result['expiration_date'] = str(vc.get('expirationDate', '') or '').strip()
-    result['issuer']          = str(vc.get('issuer',         '') or '').strip()
-    return result
-
-
-def extract_did_key(json_vc_str: str):
-    """
-    Return (did_key, None) or (None, error_message).
-    Primary path: credentialSubject.mandate.mandatee.id
-    """
-    raw = (json_vc_str or '').strip()
-    if not raw:
-        return None, 'El campo json_vc está vacío'
-    try:
-        vc = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        return None, f'json_vc no es JSON válido: {exc}'
-    try:
-        cs = vc.get('credentialSubject') or vc.get('vc', {}).get('credentialSubject', {})
-        if isinstance(cs, list): cs = cs[0] if cs else {}
-        did = cs['mandate']['mandatee']['id'].strip()
-        if did.startswith('did:key:'):
-            return did, None
-        return None, f'mandatee.id no es un did:key: {did!r}'
-    except (KeyError, TypeError, AttributeError):
-        pass
-    return None, 'credentialSubject.mandate.mandatee.id no encontrado en json_vc'
-
-
-# ─── SQL generation ──────────────────────────────────────────────────────────
-
-def build_insert(credential_id: str, key: dict, user_email: str = '') -> str:
-    """
-    Build INSERT for dome_business_wallet.holder_key.
+    Build INSERT for <tenant>_business_wallet.holder_key.
     private_key is the raw 32-byte EC scalar (HolderKeyFactory.reconstructEcPrivateKey
     expects new BigInteger(1, rawBytes) — no PKCS#8 wrapper).
     public_jwk never contains the private 'd' field.
-    holder_id is resolved at INSERT time via a subquery on wallet_user.email.
+    holder_id is resolved at INSERT time via a subquery on wallet_user.email;
+    tenant_id is the tenant slug, as the EBW key manager stamps it.
     """
     credential_id = _clean_uuid(credential_id)
     raw_hex       = ec_jwk_d_to_raw_hex(key['d'])
-    holder_id_sql = _sql_user_lookup(user_email)
+    holder_id_sql = _sql_user_lookup(target, user_email)
     public_jwk = json.dumps(
         {'kty': key['kty'], 'crv': key['crv'],
          'x': key['x'], 'y': key['y'], 'alg': key['alg']},
         ensure_ascii=False, separators=(',', ':'),
     )
     return (
-        "INSERT INTO dome_business_wallet.holder_key\n"
+        f"INSERT INTO {target.table('holder_key')}\n"
         "  (key_id, holder_id, credential_id, tenant_id,"
         " private_key, public_jwk, algorithm, format)\n"
         "VALUES (\n"
         "  gen_random_uuid(),\n"
-        f"  {holder_id_sql},\n"
+        f"  {holder_id_sql}::text,\n"
         f"  '{escape_sql(credential_id)}',\n"
-        "  'dome',\n"
+        f"  '{escape_sql(target.tenant)}',\n"
         f"  decode('{raw_hex}', 'hex'),\n"
         f"  '{escape_sql(public_jwk)}',\n"
         f"  '{escape_sql(key['alg'])}',\n"
@@ -394,9 +317,9 @@ def build_insert(credential_id: str, key: dict, user_email: str = '') -> str:
     )
 
 
-def build_wallet_credential_insert(row: dict, holder_key_sql: str = '') -> str:
+def build_wallet_credential_insert(target: Target, row: dict, holder_key_sql: str = '') -> str:
     """
-    Build INSERT for dome_business_wallet.wallet_credential.
+    Build INSERT for <tenant>_business_wallet.wallet_credential.
 
     Field sources:
       id              ← credential_id
@@ -416,13 +339,17 @@ def build_wallet_credential_insert(row: dict, holder_key_sql: str = '') -> str:
       issuer_metadata ← NULL
       created_at      ← real credential creation date
       updated_at      ← NOW()
+      bound           ← TRUE with a holder key (person), FALSE without (machine)
+      custody_mode    ← 'server' when bound: the key is in holder_key (db key manager);
+                        NULL when not bound, as the EBW stores it
+      passkey_id      ← NULL (column default): server custody binds no passkey
     """
     cred_id    = _clean_uuid((row.get('credential_id') or '').strip())
     user_email = (row.get('user_email')            or row.get('mandatee_email') or '').strip().lower()
     cred_data  = (row.get('credential_data')        or '').strip()
     created_at = (row.get('credential_created_at')  or '').strip()
 
-    user_id_sql = _sql_user_lookup(user_email)
+    user_id_sql = _sql_user_lookup(target, user_email)
 
     jwt_f = extract_credential_jwt_fields(cred_data, row.get('json_vc') or '')
 
@@ -438,13 +365,17 @@ def build_wallet_credential_insert(row: dict, holder_key_sql: str = '') -> str:
     credential_raw_sql = f"'{escape_sql(cred_data)}'" if cred_data else 'NULL'
     created_at_sql     = f"'{escape_sql(created_at)}'" if created_at else 'NOW()'
 
-    if holder_key_sql == 'NULL':
+    bound = holder_key_sql != 'NULL'
+    if not bound:
         hk_id_sql = 'NULL'
     else:
         hk_id_sql = (
-            f"(SELECT key_id FROM dome_business_wallet.holder_key"
-            f" WHERE credential_id = '{escape_sql(cred_id)}' LIMIT 1)"
+            f"(SELECT key_id FROM {target.table('holder_key')}"
+            f" WHERE credential_id = '{escape_sql(cred_id)}'"
+            f" AND tenant_id = '{escape_sql(target.tenant)}' LIMIT 1)"
         )
+    bound_sql        = 'TRUE' if bound else 'FALSE'
+    custody_mode_sql = "'server'" if bound else "NULL"
 
     raw_metadata = _ISSUER_METADATA.get(cred_type)
     issuer_metadata_sql = (
@@ -452,11 +383,11 @@ def build_wallet_credential_insert(row: dict, holder_key_sql: str = '') -> str:
     )
 
     return (
-        "INSERT INTO dome_business_wallet.wallet_credential\n"
+        f"INSERT INTO {target.table('wallet_credential')}\n"
         "  (id, user_id, holder_key_id, credential_raw, format, credential_config_id,\n"
         "   kid, credential_type, vct, issuer, subject,\n"
         "   issuance_date, expiration_date, status, issuer_metadata,\n"
-        "   created_at, updated_at)\n"
+        "   created_at, updated_at, bound, custody_mode)\n"
         "VALUES (\n"
         f"  '{escape_sql(cred_id)}',\n"
         f"  {user_id_sql},\n"
@@ -474,7 +405,9 @@ def build_wallet_credential_insert(row: dict, holder_key_sql: str = '') -> str:
         "  'VALID',\n"
         f"  {issuer_metadata_sql},\n"
         f"  {created_at_sql},\n"
-        "  NOW()\n"
+        "  NOW(),\n"
+        f"  {bound_sql},\n"
+        f"  {custody_mode_sql}\n"
         ") ON CONFLICT DO NOTHING;"
     )
 
@@ -491,6 +424,7 @@ def write_sql(inserts: list[str], filepath: str, title: str) -> None:
         f.write(f'-- Generated : {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}\n')
         f.write(f'-- Total INSERTs: {total}\n')
         f.write('-- ==============================================================\n')
+        f.write('\nBEGIN;\n')
 
         for idx, stmt in enumerate(inserts):
             if idx % BATCH_SIZE == 0:
@@ -498,14 +432,16 @@ def write_sql(inserts: list[str], filepath: str, title: str) -> None:
                 f.write(f'\n-- Tanda {batch_num}/{total_batches}\n\n')
             f.write(stmt + '\n')
 
+        f.write('\nCOMMIT;\n')
 
-def write_rollback_sql(cred_ids: list[str], hk_cred_ids: list[str]) -> None:
+
+def write_rollback_sql(target: Target, cred_ids: list[str], hk_cred_ids: list[str]) -> None:
     """
     Write rollback.sql with exact DELETE statements for rows inserted by this
     migration run.  Uses the actual UUIDs so no manual extraction is needed.
     """
     def _id_list(ids: list[str]) -> str:
-        return ',\n    '.join(f"'{escape_sql(i)}'" for i in ids)
+        return ',\n    '.join(f"'{escape_sql(i)}'" for i in ids) or "''"
 
     with open(OUTPUT_ROLLBACK, 'w', encoding='utf-8') as f:
         f.write('-- ==============================================================\n')
@@ -513,17 +449,20 @@ def write_rollback_sql(cred_ids: list[str], hk_cred_ids: list[str]) -> None:
         f.write(f'-- Generated : {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}\n')
         f.write('-- Reverts ONLY the rows inserted by this migration run.\n')
         f.write('-- Execute holder_key DELETE after wallet_credential DELETE.\n')
+        f.write('-- Then rollback_users.sql (build_users.py) removes the unused accounts.\n')
         f.write('-- ==============================================================\n\n')
+        f.write('BEGIN;\n\n')
 
         f.write('-- Step 1: remove migrated credentials\n')
-        f.write('DELETE FROM dome_business_wallet.wallet_credential\nWHERE id IN (\n    ')
+        f.write(f"DELETE FROM {target.table('wallet_credential')}\nWHERE id IN (\n    ")
         f.write(_id_list(cred_ids))
         f.write('\n);\n\n')
 
         f.write('-- Step 2: remove migrated holder keys\n')
-        f.write('DELETE FROM dome_business_wallet.holder_key\nWHERE credential_id IN (\n    ')
+        f.write(f"DELETE FROM {target.table('holder_key')}\n"
+                f"WHERE tenant_id = '{escape_sql(target.tenant)}'\n  AND credential_id IN (\n    ")
         f.write(_id_list(hk_cred_ids))
-        f.write('\n);\n')
+        f.write('\n);\n\nCOMMIT;\n')
 
 
 def write_skipped(rows: list[dict], base_fieldnames: list[str]) -> None:
@@ -561,9 +500,17 @@ def _print_summary(total_rows: int, valid_rows: int, n_hk: int,
 
 # ─── unified_data.csv mode ─────────────────────────────────────────────────────────
 
-def run_from_unified_data() -> None:
-    print(f'[mode] Usando {UNIFIED_DATA_CSV}.')
+def load_migrated_users(filepath: str) -> set[str]:
+    """Emails of the accounts build_users.py creates."""
+    with open(filepath, newline='', encoding='utf-8-sig') as f:
+        return {normalize_email(r.get('email') or '') for r in csv.DictReader(f)} - {''}
+
+
+def run_from_unified_data(target: Target) -> None:
+    print(f'[tenant] {target.tenant} -> {target.schema}')
     unified_rows = load_unified_data(UNIFIED_DATA_CSV)
+    migrated_users = load_migrated_users(MIGRATED_USERS)
+    print(f'[users] {len(migrated_users)} cuentas en {MIGRATED_USERS}.')
 
     hk_inserts:   list[str]      = []
     cred_inserts: list[str]      = []
@@ -584,6 +531,13 @@ def run_from_unified_data() -> None:
             skipped_rows.append({**row, 'skip_reason': f'Estado no es VALID ({status!r})'})
             continue
 
+        row_email = normalize_email(row.get('user_email') or row.get('mandatee_email') or '')
+        if row_email not in migrated_users:
+            reason = 'Usuario sin cuenta migrada (no está en migrated_users.csv)'
+            skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
+            skipped_rows.append({**row, 'skip_reason': reason})
+            continue
+
         has_vault_key = (
             (row.get('vault_key_found') or '').strip() == 'True'
             and bool((row.get('jwk_d') or '').strip())
@@ -601,7 +555,7 @@ def run_from_unified_data() -> None:
                 valid_rows += 1
                 n_machine  += 1
                 cred_id_clean = _clean_uuid((row.get('credential_id') or '').strip())
-                cred_inserts.append(build_wallet_credential_insert(row, holder_key_sql='NULL'))
+                cred_inserts.append(build_wallet_credential_insert(target, row, holder_key_sql='NULL'))
                 rollback_cred_ids.append(cred_id_clean)
                 continue
 
@@ -633,21 +587,21 @@ def run_from_unified_data() -> None:
             'crv': (row.get('jwk_crv', '') or '').strip(),
             'alg': (row.get('jwk_alg', '') or '').strip(),
         }
-        hk_inserts.append(build_insert(credential_id, key, user_email))
-        cred_inserts.append(build_wallet_credential_insert(row))
+        hk_inserts.append(build_insert(target, credential_id, key, user_email))
+        cred_inserts.append(build_wallet_credential_insert(target, row))
         clean_id = _clean_uuid(credential_id)
         rollback_cred_ids.append(clean_id)
         rollback_hk_ids.append(clean_id)
 
     write_sql(hk_inserts, OUTPUT_SQL,
-              'Migration: vault keys → dome_business_wallet.holder_key')
+              f"Migration: vault keys → {target.table('holder_key')}")
     print(f'[output] {OUTPUT_SQL} escrito con {len(hk_inserts)} INSERT(s).')
 
     write_sql(cred_inserts, OUTPUT_CREDS_SQL,
-              'Migration: credentials → dome_business_wallet.wallet_credential')
+              f"Migration: credentials → {target.table('wallet_credential')}")
     print(f'[output] {OUTPUT_CREDS_SQL} escrito con {len(cred_inserts)} INSERT(s).')
 
-    write_rollback_sql(rollback_cred_ids, rollback_hk_ids)
+    write_rollback_sql(target, rollback_cred_ids, rollback_hk_ids)
     print(f'[output] {OUTPUT_ROLLBACK} escrito con {len(rollback_cred_ids)} credencial(es).')
 
     if skipped_rows:
@@ -659,101 +613,17 @@ def run_from_unified_data() -> None:
                    len(cred_inserts), n_machine, len(skipped_rows), skip_reasons)
 
 
-# ─── legacy mode (vault_keys.csv + credentials.csv) ─────────────────────────
-# Solo se activa si unified_data.csv no existe (es decir, si joiner.py no se
-# ha ejecutado antes). En el flujo normal nunca llega aquí.
-
-def run_from_csv() -> None:
-    print(f'[mode] {UNIFIED_DATA_CSV} no encontrado — '
-          f'usando {VAULT_KEYS_FILE} + {CREDENTIALS_FILE}.')
-
-    if not os.path.exists(VAULT_KEYS_FILE):
-        sys.exit(f'ERROR: {VAULT_KEYS_FILE} no encontrado.')
-    vault_keys = load_vault_keys(VAULT_KEYS_FILE)
-    print(f'[vault_keys] {len(vault_keys)} claves cargadas.')
-
-    if not os.path.exists(CREDENTIALS_FILE):
-        sys.exit(f'ERROR: {CREDENTIALS_FILE} no encontrado.')
-
-    hk_inserts:   list[str]      = []
-    cred_inserts: list[str]      = []
-    skipped_rows: list[dict]     = []
-    skip_reasons: dict[str, int] = {}
-    total_rows = 0
-    valid_rows = 0
-    base_fieldnames: list[str]   = []
-
-    with open(CREDENTIALS_FILE, newline='', encoding='utf-8-sig') as f:
-        reader = csv.DictReader(f)
-        base_fieldnames = list(reader.fieldnames or [])
-
-        for row in reader:
-            total_rows += 1
-            status = (row.get('credential_status') or '').strip()
-
-            if status != 'VALID':
-                reason = f'credential_status={status!r}'
-                skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
-                skipped_rows.append({**row,
-                    'skip_reason': f'Estado no es VALID ({status!r})'})
-                continue
-
-            valid_rows += 1
-
-            did_key, error = extract_did_key(row.get('json_vc') or '')
-            if error:
-                reason = 'did:key no extraíble de json_vc'
-                skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
-                skipped_rows.append({**row, 'skip_reason': error})
-                continue
-
-            if did_key not in vault_keys:
-                reason = 'did:key no encontrado en vault_keys.csv'
-                skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
-                skipped_rows.append({**row,
-                    'skip_reason': f'did:key {did_key!r} no está en vault_keys.csv'})
-                continue
-
-            credential_id = (row.get('credential_id') or '').strip()
-            key = vault_keys[did_key]
-            hk_inserts.append(build_insert(credential_id, key, ''))
-
-            pseudo_row = {
-                'credential_id':        credential_id,
-                'credential_data':      row.get('credential_data', ''),
-                'json_vc':              row.get('json_vc', ''),
-                'credential_created_at': row.get('created_at', ''),
-                'did_key':              did_key,
-                'issuer':               '',
-                'issuance_date':        '',
-                'expiration_date':      '',
-                'credential_type':      row.get('credential_type', ''),
-            }
-            cred_inserts.append(build_wallet_credential_insert(pseudo_row))
-
-    write_sql(hk_inserts, OUTPUT_SQL,
-              'Migration: vault keys → dome_business_wallet.holder_key')
-    print(f'[output] {OUTPUT_SQL} escrito con {len(hk_inserts)} INSERT(s).')
-
-    write_sql(cred_inserts, OUTPUT_CREDS_SQL,
-              'Migration: credentials → dome_business_wallet.wallet_credential')
-    print(f'[output] {OUTPUT_CREDS_SQL} escrito con {len(cred_inserts)} INSERT(s).')
-
-    if skipped_rows:
-        write_skipped(skipped_rows, base_fieldnames)
-        print(f'[output] {SKIPPED_CSV} escrito con {len(skipped_rows)} fila(s).')
-
-    _print_summary(total_rows, valid_rows, len(hk_inserts),
-                   len(cred_inserts), 0, len(skipped_rows), skip_reasons)
-
-
 # ─── entry point ─────────────────────────────────────────────────────────────
 
 def main() -> None:
-    if os.path.exists(UNIFIED_DATA_CSV):
-        run_from_unified_data()
-    else:
-        run_from_csv()
+    parser = argparse.ArgumentParser(description='Genera los SQL de claves y credenciales del tenant destino.')
+    add_tenant_argument(parser)
+    target = target_from(parser.parse_args())
+
+    for path, producer in ((UNIFIED_DATA_CSV, 'joiner.py'), (MIGRATED_USERS, 'build_users.py')):
+        if not os.path.exists(path):
+            sys.exit(f'ERROR: {path} no encontrado: ejecuta {producer} antes.')
+    run_from_unified_data(target)
 
 
 if __name__ == '__main__':

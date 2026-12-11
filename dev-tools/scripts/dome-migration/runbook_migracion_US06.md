@@ -1,20 +1,24 @@
-# Runbook: Migración de credenciales DOME Wallet → EUDIStack EBW
+# Runbook: Migración de usuarios y credenciales DOME Wallet → EUDIStack EBW
 
-**Sistema origen:** DOME Wallet v1 (Keycloak + PostgreSQL)  
-**Sistema destino:** EUDIStack EBW — schema `dome_business_wallet`  
-**Tablas destino:** `holder_key`, `wallet_credential`  
+**Sistema origen:** DOME Wallet (`in2-wallet-core-api` v2) — login con Keycloak, credenciales en PostgreSQL, claves de holder en Vault
+**Sistema destino:** EUDIStack EBW — schema `<tenant>_business_wallet` (DOME SBX: `dome_business_wallet`; DOME DEV2: `dome-dev2_business_wallet`)
+**Tablas destino:** `wallet_user`, `holder_key`, `wallet_credential`
 **Tipos de credencial:** `LEARCredentialEmployee`, `LEARCredentialMachine`
+**Revisión:** 2.2 · 2026-12-10 — Keycloak en otra base de datos (`iam`) y realm del wallet (`dome-wallet`), no el de SBX (era `dome-issuer`); `\copy` en una sola línea · 2.1 · 2026-12-03 — exportación del Vault con `export_vault_keys.py` (KV v1, rutas `kv/data/<did>`) · 2.0 · 2026-12-03 — tenant destino como parámetro, paso de usuarios (`build_users.py`), consultas de exportación corregidas, token de Vault, `bound`/`custody_mode` del EBW actual. 1.x — migración DOME SBX → STG (julio de 2026)
 
 ---
 
 ## 1. Contexto
 
-El sistema DOME Wallet antiguo almacenaba las credenciales verificables en PostgreSQL y las claves de holder en un servicio de vault separado. El nuevo EBW (Eudistack Business Wallet) consolida ambos en su propio schema:
+En el wallet de origen el usuario entra con Keycloak; sus credenciales están en PostgreSQL (`wallet.credential`) y la clave privada de cada credencial de persona, en Vault. En el EBW la cuenta se identifica por el email (email + código y después passkey) y cada credencial pertenece a una cuenta (`wallet_credential.user_id` y `holder_key.holder_id`, ambos `NOT NULL`). El EBW **no** asocia credenciales a una cuenta después de crearla.
 
-- `holder_key` — clave EC P-256 del holder (raw 32 bytes), una por credencial de persona
-- `wallet_credential` — credencial verificable en formato JWT, con metadatos indexables
+Por eso la migración crea primero las cuentas, con el email de Keycloak, y después las claves y las credenciales de esas cuentas. Cuando el usuario entra en el EBW con ese email:
 
-Las credenciales `LEARCredentialMachine` no tienen clave de holder (la gestiona la aplicación): se migran solo a `wallet_credential` con `holder_key_id = NULL`.
+1. Pide el código y lo introduce: el EBW reconoce la cuenta (ya existe).
+2. Crea su passkey (la cuenta migrada no tiene ninguna).
+3. Ve sus credenciales migradas y puede presentarlas: la clave está en `holder_key` y el tenant tiene custodia en servidor (`wallet_mode = server`, `key_manager = db`).
+
+Las credenciales `LEARCredentialMachine` no tienen clave de holder: se migran solo a `wallet_credential`, con `holder_key_id = NULL` y `bound = FALSE`.
 
 ---
 
@@ -22,358 +26,275 @@ Las credenciales `LEARCredentialMachine` no tienen clave de holder (la gestiona 
 
 | Archivo | Descripción |
 |---|---|
-| `vault_keys.csv` | Export del vault: `did_key`, componentes JWK (`d`, `x`, `y`, `kty`, `crv`, `alg`) |
-| `credentials.csv` | Export de la BD origen: credenciales con JWT, metadatos y usuario |
-| `user_entity.csv` | Export de la BD origen: información de los usuarios |
+| `export_vault_keys.py` | Exporta las claves del Vault de origen |
+| `all_keys.txt` | `did:key` del Vault |
+| `vault_keys.csv` | Export del Vault: `did_key` y componentes JWK (`d`, `x`, `y`, `kty`, `crv`, `alg`) |
+| `credentials.csv` | Export de la BD del wallet de origen: `wallet.credential` |
+| `user_entity.csv` | Export de la BD de Keycloak: usuarios del realm del wallet |
 | `joiner.py` | Une vault_keys + credentials + user_entity en `unified_data.csv` |
-| `unified_data.csv` | Fichero intermedio consolidado (input de generate_migration) |
-| `generate_migration.py` | Genera los dos ficheros SQL de migración |
-| `migration_private_keys.sql` | INSERTs para `dome_business_wallet.holder_key` |
-| `migration_credentials.sql` | INSERTs para `dome_business_wallet.wallet_credential` |
-| `rollback.sql` | DELETEs exactos para revertir solo las filas migradas |
-| `skipped.csv` | Filas descartadas con motivo |
+| `build_users.py` | Selecciona los usuarios a migrar y genera sus cuentas |
+| `generate_migration.py` | Genera los SQL de claves y credenciales de las cuentas migradas |
+| `migration_target.py` | Tenant destino y esquema, común a los dos anteriores |
+| `migration_users.sql` | INSERTs en `wallet_user` (una transacción) |
+| `migrated_users.csv` | Emails de las cuentas migradas (entrada de `generate_migration.py`) |
+| `users_skipped.csv` | Usuarios de Keycloak no migrados, con el motivo |
+| `migration_private_keys.sql` | INSERTs en `holder_key` (una transacción) |
+| `migration_credentials.sql` | INSERTs en `wallet_credential` (una transacción) |
+| `skipped.csv` | Credenciales no migradas, con el motivo |
+| `rollback.sql` | DELETEs exactos de las claves y credenciales migradas |
+| `rollback_users.sql` | DELETE de las cuentas creadas por la migración que nadie ha usado |
+
+> Los CSV y los SQL contienen claves privadas y datos personales. `.gitignore` los excluye: no se suben al repositorio y se borran al terminar (sección 10).
 
 ---
 
 ## 3. Prerrequisitos
 
-- [ ] Python 3.9+ disponible (`python --version`)
-- [ ] Acceso de lectura a la BD origen (PostgreSQL DOME v1)
-- [ ] Acceso de escritura a la BD destino (PostgreSQL EBW)
-- [ ] Los usuarios ya están migrados en `wallet_user` **antes** de ejecutar los SQL  
-  ⚠️ Si `wallet_user` está vacío, los INSERTs fallan por `NOT NULL` / FK violation en `user_id` y `holder_id`
-- [ ] `TARGET_REALM` actualizado en `joiner.py` para el entorno correspondiente (ver sección 4.2)
+- [ ] Python 3.10+ (`python --version`). Sin dependencias externas.
+- [ ] Acceso de lectura a la BD del wallet de origen y a la BD de Keycloak; `kubectl` con el contexto del clúster de origen y permiso para leer el secreto `wallet-vault-unseal-secret` y hacer `exec` en el pod del Vault.
+- [ ] Acceso de escritura a la BD destino (`psql`, pgAdmin o DBeaver).
+- [ ] Tenant destino creado en el EBW, con Flyway aplicado y perfil `server` / `db`:
+  ```sql
+  SELECT wallet_mode, key_manager FROM "dome-dev2_business_wallet".tenant_wallet_profile;
+  -- server | db
+  ```
+- [ ] `realm_id` del realm del wallet en el Keycloak de origen (sección 4.2).
+- [ ] Decidido qué usuarios se migran (sección 4.3).
 
 ---
 
 ## 4. Paso a paso
 
+Todos los comandos se ejecutan desde el directorio donde están los CSV. Los scripts se pueden llamar con su ruta (`python <ruta>/joiner.py`): leen y escriben los ficheros del directorio actual.
+
 ### 4.1 Exportar datos del sistema origen
 
-Hay tres fuentes de datos a exportar, cada una de un sistema distinto.
+Tres fuentes, de tres sistemas distintos. Ejemplo para DOME DEV2 (despliegue `dome-gitops/ionos_dev2`); en otro entorno cambian los hosts y el namespace.
 
-#### vault_keys.csv — claves privadas del vault
+#### vault_keys.csv — claves privadas del Vault
 
-Acceder al vault y ejecutar el comando de extracción de claves:
+Cómo guarda las claves el wallet de origen (código de `in2-wallet-core-api` y despliegue `dome-gitops/ionos_dev2/in2/vault`):
 
-```
-echo "did_key,jwk_d,jwk_x,jwk_y,jwk_kty,jwk_crv,jwk_alg" > vault_keys.csv
+- Vault en el pod `wallet-vault-server-0` del namespace `in2`, con el motor `kv` habilitado como **KV versión 1** (`vault secrets enable -version=1 kv`).
+- El wallet escribe con rutas de estilo KV v2, así que en v1 `data/` es parte literal de la ruta: un secreto por clave en `kv/data/<did:key>`.
+- Contenido de cada secreto: `{"data": {"<did:key>": "<JWK privado como texto>"}}`, con `kty`, `crv`, `x`, `y`, `d` y `alg` (`ES256`).
+- El token raíz es el campo `root` del secreto de Kubernetes `wallet-vault-unseal-secret`.
+- El sistema de ficheros del pod es de solo lectura: no se puede dejar nada en él.
 
-while IFS= read -r key; do
-    [ -z "$key" ] && continue
-    echo "$key" | grep -q "^did:key:" || continue
-    
-    raw=$(kubectl exec wallet-vault-server-0 -n in2 -- \
-      vault kv get kv/data/"$key" 2>/dev/null)
-    
-    json=$(echo "$raw" | grep -o '{[^}]*}')
-    
-    d=$(echo "$json" | grep -o '"d":"[^"]*"' | sed 's/"d":"//;s/"//')
-    x=$(echo "$json" | grep -o '"x":"[^"]*"' | sed 's/"x":"//;s/"//')
-    y=$(echo "$json" | grep -o '"y":"[^"]*"' | sed 's/"y":"//;s/"//')
-    kty=$(echo "$json" | grep -o '"kty":"[^"]*"' | sed 's/"kty":"//;s/"//')
-    crv=$(echo "$json" | grep -o '"crv":"[^"]*"' | sed 's/"crv":"//;s/"//')
-    alg=$(echo "$json" | grep -o '"alg":"[^"]*"' | sed 's/"alg":"//;s/"//')
-    
-    echo "─────────────────────────────────────────"
-    echo "DID:     $key"
-    echo "JWK:     <redacted>"
-    
-    echo "$key,$d,$x,$y,$kty,$crv,$alg" >> vault_keys.csv
-done < all_keys.txt
+Cómo se hizo en SBX (según su autor): `vault login <token>` y `vault kv list kv/data/` en una sesión interactiva del pod, la lista copiada a mano a `all_keys.txt` (758 entradas) y un bucle local con un `kubectl exec … vault kv get` por clave, sin token, que daba filas vacías cuando faltaba la sesión. El script sustituye todo eso.
 
-echo "═════════════════════════════════════════"
-echo "CSV generado: vault_keys.csv"
-echo "Total claves procesadas: $(( $(wc -l < vault_keys.csv) - 1 ))"
-```
-
-El fichero resultante debe tener estas columnas:
-```
-did_key, jwk_d, jwk_x, jwk_y, jwk_kty, jwk_crv, jwk_alg
-```
-
-#### credentials.csv — credenciales verificables
-
-BD origen · schema `identity` · base de datos `wallet` · tabla `credential`
-
-```sql
-COPY (
-    SELECT id                AS credential_db_id,
-           external_id       AS credential_id,
-           user_id           AS old_user_id,
-           type              AS credential_type,
-           status            AS credential_status,
-           format            AS credential_format,
-           credential_data,
-           json_vc,
-           created_at        AS credential_created_at,
-           updated_at        AS credential_updated_at
-    FROM wallet.credential
-) TO '/tmp/credentials.csv' CSV HEADER;
-```
-
-#### user_entity.csv — usuarios del sistema origen
-
-BD origen · schema `iam` / `public` · tabla `user_entity`
-
-```sql
-COPY (
-    SELECT id, email, first_name, last_name, username, realm_id, created_timestamp
-    FROM public.user_entity
-) TO '/tmp/user_entity.csv' CSV HEADER;
-```
-
-Coloca los tres CSV en el mismo directorio que los scripts.
-
-### 4.2 Configurar entorno y generar unified_data.csv
-
-**Antes de ejecutar**, actualizar `TARGET_REALM` en `joiner.py` con el realm del Keycloak origen del entorno correspondiente:
-
-```python
-# joiner.py — línea ~27
-TARGET_REALM = 'bf013390-0d36-4d69-b775-b8b47a4df472'  # SBX
-# TARGET_REALM = '<realm_id de producción>'             # PRD
-```
-
-Para obtener el valor correcto:
-```sql
--- Ejecutar en la BD Keycloak origen
-SELECT id, name FROM realm;
-```
-
-Luego ejecutar:
-```bash
-python joiner.py
-```
-
-**Salida esperada (los números varían según el entorno):**
-```
-[vault_keys] 155 claves cargadas.
-[users] 85 registros por ID, 36 emails únicos indexados.
-[output] unified_data.csv escrito.
-
-RESUMEN
-  Total filas procesadas        :    234
-  credential_status=VALID       :    141
-
-  vault_key_found=True          :    155
-  vault_key_found=False         :     79
-
-  Usuario encontrado (total)    :    198
-    · por user_id (directo)     :    184
-    · por email  (fallback)     :     14
-  Usuario NO encontrado         :     36
-```
-
-Revisa `unified_data.csv`. Columnas clave:
-- `vault_key_found` — `True` si existe clave en vault para esa credencial
-- `user_found` — `True` si se localizó el usuario por email o por ID
-
-### 4.3 Generar SQL de migración
+Con `kubectl` apuntando al clúster de origen:
 
 ```bash
-python generate_migration.py
+python export_vault_keys.py
 ```
 
-**Salida esperada:**
-```
-[mode] Usando unified_data.csv.
-[output] migration_private_keys.sql escrito con 70 INSERT(s).
-[output] migration_credentials.sql escrito con 100 INSERT(s).
-[output] skipped.csv escrito con 134 fila(s).
+Hace dos `kubectl exec`: uno lista `kv/data/` (es el `vault kv list kv/data/` de SBX) y otro lee todas las claves. No escribe nada en el pod: la lista y las claves vuelven por la salida estándar. El token se pasa en cada llamada por la entrada estándar, nunca en la línea de comandos (como sí haría `sh -c "vault login <token> …"`), y el script no muestra ninguna clave. Con un token incorrecto se detiene (`permission denied`) en lugar de generar filas vacías. Escribe `all_keys.txt` (los `did:key`) y `vault_keys.csv`, y avisa de las claves sin `d` o que no son EC P-256 / ES256. Comparar el total con las entradas del Vault: en SBX eran 758. Si hay claves sin `d`, revisar esas entradas en el Vault: sin `d` la credencial no se puede usar y `generate_migration.py` la descarta. Otro namespace, pod o secreto: `--namespace`, `--pod`, `--secret`.
 
-RESUMEN DE MIGRACIÓN
-  Total filas leídas                        :    234
-  Credenciales con status VALID             :    100
-  INSERTs holder_key  (migration_private_keys.sql)       :     70
-  INSERTs wallet_credential (total)         :    100
-    · persona  (holder_key via subquery)    :     70
-    · máquina  (holder_key_id = NULL)       :     30
-  Total skipped                             :    134
-```
+Equivalente manual, para una clave (dentro del pod, con el token en la sesión):
 
-Revisa `skipped.csv` antes de continuar (ver sección 6).
-
-### 4.4 Migrar usuarios (prerrequisito crítico)
-
-Antes de ejecutar los SQL generados, asegúrate de que `wallet_user` en el destino ya contiene los usuarios correspondientes. El script resuelve `user_id` y `holder_id` en tiempo de INSERT mediante:
-
-```sql
-(SELECT id FROM wallet_user WHERE email = '...' LIMIT 1)
-```
-
-Si el usuario no existe, el INSERT fallará con:
-```
-ERROR: null value in column "user_id" violates not-null constraint
-```
-
-### 4.5 Ejecutar migration_private_keys.sql (holder_key)
-
-Abrir `migration_private_keys.sql` en pgAdmin o DBeaver, copiar el contenido completo y ejecutarlo contra la BD destino.
-
-Alternativa por terminal:
 ```bash
-psql -h <host> -U <user> -d <database> -f migration_private_keys.sql
+kubectl exec -it -n in2 wallet-vault-server-0 -- sh
+vault login                                   # pegar el token raíz (así lo hizo SBX)
+# si no puede guardar el token: export VAULT_TOKEN=<token raíz>
+vault kv list kv/data/
+vault kv get -format=json kv/data/<did:key>   # .data.data["<did:key>"] es el JWK
 ```
 
-Verificación rápida:
+#### credentials.csv — credenciales
+
+BD del wallet de origen · schema `wallet` · tabla `credential` (DEV2: base de datos `identity`, usuario `identity_wallet`). Los nombres de columna son los que lee `joiner.py`: no renombrarlos.
+
+En `psql`, un comando con barra invertida (`\copy`, `\cd`…) termina al final de la línea: cada `\copy` va en una sola línea y se pega solo, sin más comandos detrás. `SET default_transaction_read_only = on;` al abrir la sesión impide escribir en el origen por error.
+
 ```sql
-SELECT COUNT(*) FROM dome_business_wallet.holder_key;
--- Debe coincidir con el número de INSERTs del resumen
+\copy (SELECT id, credential_id, user_id, credential_type, credential_status, credential_format, credential_data, json_vc, created_at, updated_at FROM wallet.credential) TO 'credentials.csv' WITH CSV HEADER
 ```
 
-### 4.6 Ejecutar migration_credentials.sql (wallet_credential)
+#### user_entity.csv — usuarios de Keycloak
 
-Abrir `migration_credentials.sql` en pgAdmin o DBeaver, copiar el contenido completo y ejecutarlo contra la BD destino.
+BD de Keycloak · tabla `user_entity`, esquema `public`. Es **otra base de datos** que la del wallet, aunque esté en el mismo servidor (DEV2: base de datos `iam`, usuario `iam_keycloak`; la del wallet y el Issuer es `identity`).
 
-Alternativa por terminal:
+Keycloak tiene varios realms y hay que tomar el **del wallet**, no el del Issuer:
+
+```sql
+SELECT id, name FROM realm ORDER BY name;
+```
+
+| Realm (DEV2) | `realm_id` | Uso |
+|---|---|---|
+| `dome-wallet` | `1d7923ea-e8dc-4c82-9987-7ced04a507e1` | **El que se migra**: usuarios del wallet |
+| `dome-issuer` | `bf013390-0d36-4d69-b775-b8b47a4df472` | Usuarios del Issuer legacy: no se migra |
+| `master` | — | Administración de Keycloak: no se migra |
+
+El valor que `joiner.py` tenía fijado en la migración de SBX (`bf013390-…`) es el del realm `dome-issuer`, no el del wallet (los realms se importan con los mismos identificadores en todos los entornos). En SBX no tuvo efecto práctico: el enlace se hace primero por `user_id` y el realm solo desempata por correo, con el mismo correo migrado. No reutilizarlo.
+
+```sql
+\copy (SELECT id, email, email_verified, enabled, username, first_name, last_name, realm_id, created_timestamp, service_account_client_link FROM user_entity WHERE realm_id = (SELECT id FROM realm WHERE name = 'dome-wallet')) TO 'user_entity.csv' WITH CSV HEADER
+```
+
+Colocar los tres CSV en el mismo directorio.
+
+### 4.2 Generar unified_data.csv
+
 ```bash
-psql -h <host> -U <user> -d <database> -f migration_credentials.sql
+python joiner.py --realm <realm_id>
 ```
 
-Verificación rápida:
-```sql
-SELECT COUNT(*), holder_key_id IS NULL AS is_machine
-FROM dome_business_wallet.wallet_credential
-GROUP BY is_machine;
--- is_machine=false → numero credenciales de persona
--- is_machine=true  → numero credenciales de máquina
+`<realm_id>` es el del realm del wallet (`dome-wallet`, sección 4.1). `--realm` (o `$KEYCLOAK_REALM_ID`) desempata cuando un mismo email aparece en varios realms. La salida resume cuántas credenciales hay, cuántas son `VALID`, cuántas tienen clave en el Vault y a cuántas se les encontró usuario (por `user_id`, por email o por username).
+
+Revisar `unified_data.csv`. Columnas clave:
+- `vault_key_found` — `True` si existe clave en el Vault para esa credencial
+- `user_found` — `True` si se localizó el usuario de Keycloak
+
+### 4.3 Seleccionar usuarios y generar sus cuentas
+
+```bash
+python build_users.py --tenant dome-dev2 --realm <realm_id> [opciones]
 ```
+
+| Opción | Efecto |
+|---|---|
+| `--exclude FICHERO` | No migra los emails de la lista (uno por línea, `#` para comentarios) |
+| `--only FICHERO` | Migra solo los emails de la lista |
+| `--with-credentials-only` | Migra solo usuarios con alguna credencial `VALID` en `unified_data.csv` |
+| `--include-disabled` | Migra también los usuarios deshabilitados en Keycloak |
+
+Siempre se descartan las cuentas de servicio y los usuarios sin email utilizable (columna `email`, o `username` si es un email). Si hay varios usuarios con el mismo email (sin distinguir mayúsculas), se crea una sola cuenta. Todos los descartes quedan en `users_skipped.csv` con el motivo.
+
+**Qué usuarios migrar** es decisión del responsable del entorno de origen. Migrar de más se puede deshacer (sección 8). No migrar a alguien no: cuando se apague el entorno de origen, su clave en el Vault se pierde y sus credenciales ya no se pueden usar. Antes de decidir, conviene saber cuántos usuarios tienen alguna credencial `VALID`: es lo que realmente se migra (`--with-credentials-only` da esa cifra).
+
+Si ya existe una cuenta con el mismo email (por ejemplo, alguien que se registró en el tenant antes de la migración), `migration_users.sql` no la duplica: las credenciales migradas se asocian a ella.
+
+### 4.4 Generar SQL de claves y credenciales
+
+Antes, comparar `_ISSUER_METADATA` de `generate_migration.py` con `credential_configurations_supported` del `/.well-known/openid-credential-issuer` del issuer de origen. Se copió del issuer de DOME SBX; si el de origen difiere, actualizarlo.
+
+```bash
+python generate_migration.py --tenant dome-dev2
+```
+
+Solo migra las credenciales `VALID` de usuarios con cuenta en `migrated_users.csv`. Con clave en el Vault → `holder_key` + `wallet_credential` (`bound = TRUE`, `custody_mode = 'server'`); máquina → solo `wallet_credential` (`bound = FALSE`). Revisar `skipped.csv` antes de continuar (sección 6).
+
+### 4.5 Ejecutar los SQL, en este orden
+
+```bash
+psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -f migration_users.sql
+psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -f migration_private_keys.sql
+psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -f migration_credentials.sql
+```
+
+Cada fichero es una transacción: si falla una sentencia, no se escribe nada de ese fichero. Todos son re-ejecutables (las cuentas, claves y credenciales que ya existen no se duplican).
+
+También se pueden abrir en pgAdmin o DBeaver y ejecutar el contenido completo.
 
 ---
 
 ## 5. Validación post-migración
 
+Sustituir el esquema por el del tenant (con guion, entre comillas dobles).
+
 ```sql
--- 1. Comprobar que no hay holder_key sin usuario resuelto
-SELECT COUNT(*) FROM dome_business_wallet.holder_key
-WHERE holder_id IS NULL;
--- Debe ser 0
+-- 1. Cuentas creadas por la migración (debe coincidir con migration_users.sql, menos las que ya existían)
+SELECT COUNT(*) FROM "dome-dev2_business_wallet".migration_wallet_user;
 
--- 2. Comprobar que no hay wallet_credential sin usuario resuelto
-SELECT COUNT(*) FROM dome_business_wallet.wallet_credential
-WHERE user_id IS NULL;
--- Debe ser 0
-
--- 3. Comprobar integridad holder_key ↔ wallet_credential (credenciales de persona)
+-- 2. Integridad holder_key ↔ wallet_credential (credenciales de persona)
 SELECT COUNT(*)
-FROM dome_business_wallet.wallet_credential wc
-LEFT JOIN dome_business_wallet.holder_key hk ON hk.key_id = wc.holder_key_id
-WHERE wc.holder_key_id IS NOT NULL AND hk.key_id IS NULL;
+FROM "dome-dev2_business_wallet".wallet_credential wc
+LEFT JOIN "dome-dev2_business_wallet".holder_key hk ON hk.key_id = wc.holder_key_id
+WHERE wc.holder_key_id IS NOT NULL AND (hk.key_id IS NULL OR hk.holder_id <> wc.user_id::text);
 -- Debe ser 0
 
--- 4. Distribución por tipo
+-- 3. Custodia: persona → bound + server; máquina → sin clave ni custodia
+SELECT holder_key_id IS NOT NULL AS persona, bound, custody_mode, COUNT(*)
+FROM "dome-dev2_business_wallet".wallet_credential
+GROUP BY 1, 2, 3;
+-- Solo (true, true, server) y (false, false, NULL)
+
+-- 4. Claves del tenant y de 32 bytes
+SELECT tenant_id, COUNT(*), COUNT(*) FILTER (WHERE octet_length(private_key) <> 32) AS mal_tamano
+FROM "dome-dev2_business_wallet".holder_key
+GROUP BY tenant_id;
+-- Un solo tenant_id (dome-dev2) y mal_tamano = 0
+
+-- 5. Distribución por tipo
 SELECT credential_config_id, COUNT(*)
-FROM dome_business_wallet.wallet_credential
+FROM "dome-dev2_business_wallet".wallet_credential
 GROUP BY credential_config_id;
-
--- 5. Verificar longitud de clave privada (debe ser 32 bytes)
-SELECT COUNT(*) FROM dome_business_wallet.holder_key
-WHERE octet_length(private_key) != 32;
--- Debe ser 0
 ```
+
+Prueba funcional con un usuario migrado: entrar en el wallet del tenant con su email, introducir el código, crear la passkey y comprobar que ve sus credenciales y puede presentar una.
 
 ---
 
 ## 6. Motivos de skip conocidos
 
-Estos son los patrones esperados en `skipped.csv`. No requieren acción salvo que el volumen sea inesperado.
+`skipped.csv` (credenciales):
 
 | Motivo | Descripción | Acción |
 |---|---|---|
 | `credential_status='EXPIRED'` | Credencial caducada — no se migra por diseño | Ninguna |
 | `credential_status='REVOKED'` | Credencial revocada | Ninguna |
 | `credential_status='ISSUED'` | En proceso de emisión, nunca completada | Revisar si alguna debe migrarse |
-| `vault_key_found=False` | Credencial de persona sin clave en vault | Investigar si debería tenerla |
-| `jwk_d vacío` | Entrada en vault sin clave privada (datos corruptos) | Revisar en vault origen |
+| `Usuario sin cuenta migrada` | Su usuario no está en `migrated_users.csv` (excluido, sin email, o no encontrado en Keycloak) | Confirmar que es intencionado |
+| `vault_key_found=False` | Credencial de persona sin clave en el Vault | Investigar si debería tenerla |
+| `jwk_d vacío` | Entrada en el Vault sin clave privada (datos corruptos) | Revisar en el Vault de origen |
 | `Campos NOT NULL vacíos: credential_raw` | Sin JWT en `credential_data` (credenciales v1 pre-JWT) | No migrable sin JWT |
 | `Campos NOT NULL vacíos: kid,issuer,...` | JWT no parseable o campos no extraíbles | Revisar JWT en BD origen |
+
+`users_skipped.csv` (usuarios): otro realm, cuenta de servicio, deshabilitado, sin email utilizable, fuera de `--only`, en `--exclude`, sin credenciales `VALID` (`--with-credentials-only`) o email duplicado.
 
 ---
 
 ## 7. Errores frecuentes y soluciones
 
-### ERROR: null value in column "user_id" violates not-null constraint
-**Causa:** Los usuarios no están en `wallet_user` aún.  
-**Solución:** Ejecutar la migración de usuarios primero y luego volver a ejecutar los SQL.
+### ERROR: null value in column "user_id" / "holder_id" violates not-null constraint
+**Causa:** falta la cuenta del usuario: no se ejecutó `migration_users.sql`, o se ejecutó en otro tenant.
+**Solución:** ejecutar `migration_users.sql` del mismo `--tenant` y repetir. Con ficheros generados por estos scripts no debería ocurrir: solo se migran credenciales de usuarios con cuenta.
 
-### ERROR: null value in column "holder_id" violates not-null constraint
-**Causa:** Igual que el anterior — `wallet_user` no tiene el email correspondiente.  
-**Solución:** Verificar que el email del usuario existe en `wallet_user`. Si el email cambió, actualizar `unified_data.csv` columna `user_email` y regenerar.
-
-### ERROR: duplicate key value violates unique constraint "uq_holder_key_tenant_holder_credential"
-**Causa:** Se está ejecutando el SQL por segunda vez (la clave ya existe).  
-**Solución:** Normal si es una re-ejecución. Los INSERTs tienen `ON CONFLICT DO NOTHING`, por lo que es idempotente. Ignorar.
+### ERROR: relation "dome-dev2_business_wallet.wallet_user" does not exist
+**Causa:** el tenant no existe en la BD destino o el `--tenant` no es el correcto.
+**Solución:** revisar el slug del tenant y que el EBW haya aplicado su Flyway en ese esquema.
 
 ### ERROR: value too long for type character varying(512) — columna kid
-**Causa:** El `did:key` del JWT supera 512 caracteres.  
+**Causa:** El `did:key` del JWT supera 512 caracteres.
 **Solución:** Revisar el JWT de esa credencial. En condiciones normales los `did:key` de P-256 no superan 150 chars.
 
 ### ERROR: invalid input syntax for type uuid
-**Causa:** El `credential_id` tiene un formato inesperado (no UUID ni `urn:uuid:`).  
+**Causa:** El `credential_id` tiene un formato inesperado (no UUID ni `urn:uuid:`).
 **Solución:** Revisar el valor en `unified_data.csv`. Si tiene otro prefijo, añadirlo a `_clean_uuid()` en `generate_migration.py`.
 
-### Todos los INSERTs de holder_key son ON CONFLICT DO NOTHING (0 filas insertadas)
-**Causa:** Los datos ya existen del tenant/holder/credential. Puede ocurrir en re-ejecuciones.  
-**Solución:** Si es una migración limpia, verificar que el schema está vacío antes de ejecutar. Si es intencional, ignorar.
+### 0 filas insertadas al ejecutar un SQL
+**Causa:** las filas ya existen (re-ejecución).
+**Solución:** si es una migración limpia, verificar que el esquema estaba vacío antes de ejecutar. Si es intencionado, ignorar.
 
-### FileNotFoundError: No such file or directory: 'vault_keys.csv' (u otro CSV)
-**Causa:** Los ficheros CSV no están en la ubicación esperada por los scripts.  
-**Solución:** Verificar que la estructura de carpetas es exactamente:
-```
-dev-tools/
-└── scripts/
-    └── dome-migration/
-        ├── vault_keys.csv
-        ├── credentials.csv
-        ├── user_entity.csv
-        ├── joiner.py
-        └── generate_migration.py
-```
-Los scripts deben ejecutarse **desde el directorio `dome-migration/`**, no desde una subcarpeta:
-```bash
-cd dev-tools/scripts/dome-migration
-python joiner.py          # ✓
-python generate_migration.py  # ✓
-```
+### ERROR: X no encontrado: ejecuta Y antes
+**Causa:** falta el fichero de un paso anterior en el directorio actual.
+**Solución:** ejecutar los pasos en orden (sección 9) desde el directorio de los CSV.
 
-### El script termina sin error pero migration_private_keys.sql tiene 0 INSERTs
-**Causa:** `generate_migration.py` leyó `unified_data.csv` vacío o de una ubicación incorrecta.  
-**Solución:** Confirmar que `unified_data.csv` existe y tiene filas (`wc -l unified_data.csv` debe ser > 1). Si no existe, ejecutar primero `python joiner.py`.
+### Un usuario migrado entra y no ve sus credenciales
+**Causa probable:** ha entrado con otro email (las cuentas se buscan por email, sin distinguir mayúsculas), o su credencial está en `skipped.csv`.
+**Solución:** buscar su email en `migrated_users.csv`, `users_skipped.csv` y `skipped.csv`.
 
 ---
 
 ## 8. Rollback
 
-Si la migración falla a mitad y hay que revertir, usar siempre el **rollback seguro por IDs**. Nunca usar TRUNCATE si la tabla puede contener datos previos o datos creados por usuarios reales después de la migración.
+Siempre por identificadores, nunca con `TRUNCATE`: el tenant puede tener datos creados por usuarios reales después de la migración.
 
-### Rollback seguro 
-
-El script genera automáticamente un .sql con todos los DELETEs necesarios para revertir la migración.
-Abrir `rollback.sql` en pgAdmin o DBeaver, copiar el contenido completo y ejecutarlo contra la BD destino.
-
-Alternativa por terminal:
 ```bash
-# Abrir rollback.sql en pgAdmin/DBeaver y ejecutar, o por terminal:
-psql -h <host> -U <user> -d <database> -f rollback.sql
+psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -f rollback.sql         # credenciales y claves migradas
+psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -f rollback_users.sql   # cuentas migradas sin usar
 ```
 
-El fichero tiene este aspecto:
-```sql
--- Step 1: remove migrated credentials
-DELETE FROM dome_business_wallet.wallet_credential
-WHERE id IN (
-    'a2a16f4f-fd92-4269-b893-b380ee2f08ac',
-    '176ecdd4-8f82-41ea-982c-4b06d12596e2',
-    ...
-);
+`rollback_users.sql` borra solo las cuentas que creó `migration_users.sql` (registradas en `migration_wallet_user`) y que no tienen passkey ni credenciales. Las cuentas que ya existían antes de la migración y las que un usuario ya ha empezado a usar se conservan; quedan listadas en `migration_wallet_user`.
 
--- Step 2: remove migrated holder keys
-DELETE FROM dome_business_wallet.holder_key
-WHERE credential_id IN (
-    'a2a16f4f-fd92-4269-b893-b380ee2f08ac',
-    ...
-);
+Para quitar después a un grupo de usuarios migrados de más (por ejemplo, usuarios de prueba), regenerar con `build_users.py --only <esos emails>` y `generate_migration.py`, y ejecutar los dos rollbacks generados.
+
+Cuando la migración se da por buena, eliminar la tabla de seguimiento:
+
+```sql
+DROP TABLE "dome-dev2_business_wallet".migration_wallet_user;
 ```
 
 ---
@@ -381,15 +302,22 @@ WHERE credential_id IN (
 ## 9. Orden de ejecución resumido
 
 ```
-1. Exportar vault_keys.csv, credentials.csv y user_entity.csv del sistema origen
-2. Actualizar TARGET_REALM en joiner.py para el entorno (SBX / PRD)
-3. python joiner.py           → genera unified_data.csv
-4. Revisar RESUMEN de joiner  → confirmar vault_key_found y usuario encontrado
-5. python generate_migration.py → genera migration_private_keys.sql,
-                                   migration_credentials.sql, rollback.sql
-6. Revisar skipped.csv        → confirmar que los skips son esperados
-7. *** MIGRAR USUARIOS → wallet_user debe estar poblado ***
-8. Abrir migration_private_keys.sql en pgAdmin/DBeaver y ejecutar → holder_key
-9. Abrir migration_credentials.sql en pgAdmin/DBeaver y ejecutar  → wallet_credential
-10. Ejecutar queries de validación (sección 5)
+1. python export_vault_keys.py; exportar credentials.csv y user_entity.csv (4.1)
+2. python joiner.py --realm <realm_id>                         → unified_data.csv
+3. Decidir qué usuarios migrar (4.3)
+4. python build_users.py --tenant <slug> --realm <realm_id> …  → migration_users.sql, migrated_users.csv
+5. Comprobar _ISSUER_METADATA (4.4)
+6. python generate_migration.py --tenant <slug>                → migration_private_keys.sql, migration_credentials.sql, rollback.sql
+7. Revisar users_skipped.csv y skipped.csv
+8. psql: migration_users.sql → migration_private_keys.sql → migration_credentials.sql
+9. Validación (sección 5) y prueba con un usuario migrado
+10. Borrar CSV, SQL y all_keys.txt (sección 10)
 ```
+
+---
+
+## 10. Al terminar
+
+- Borrar de la máquina `all_keys.txt`, los tres CSV de origen, `unified_data.csv`, los SQL generados y los CSV de salida: contienen claves privadas y datos personales.
+- Guardar fuera de la máquina, si hace falta, solo los resúmenes de los scripts y los recuentos de validación.
+- Eliminar `migration_wallet_user` cuando la migración se dé por buena (sección 8).
