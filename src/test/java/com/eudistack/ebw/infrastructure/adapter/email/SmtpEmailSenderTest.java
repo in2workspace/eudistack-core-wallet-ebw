@@ -272,7 +272,7 @@ class SmtpEmailSenderTest {
         // FR-29 and EUD-15 AC-09: the new-account email carries the name of the device
         when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
         var notice = new AccountCreatedNotice(AT, "https://cgcom.eudistack.net/not-me#tok",
-                Instant.parse("2026-11-06T09:42:00Z"), true, "iPhone · Safari");
+                Instant.parse("2026-11-06T09:42:00Z"), true, "iPhone · Safari", "https://cgcom.eudistack.net");
 
         MimeMessage message = capture(sender.sendAccountCreatedNotice("ana@cgcom.es", notice, ES), "cgcom");
 
@@ -281,7 +281,11 @@ class SmtpEmailSenderTest {
                 .contains("El 30/10/2026 a las 10:42 se creó tu wallet, en el dispositivo «iPhone · Safari».")
                 .contains("No he sido yo")
                 .contains("href=\"https://cgcom.eudistack.net/not-me#tok\"")
-                .contains("El enlace caduca el 06/11/2026.");
+                .contains("El enlace caduca el 06/11/2026.")
+                // UX CGCOM, punto 5: how to come back to the wallet, with its address written out
+                .contains("Abrir mi wallet")
+                .contains("href=\"https://cgcom.eudistack.net\"")
+                .contains(">https://cgcom.eudistack.net<");
     }
 
     @Test
@@ -289,7 +293,7 @@ class SmtpEmailSenderTest {
         // EC-01, P17 (provisional texts)
         when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
         var notice = new AccountCreatedNotice(AT, "https://cgcom.eudistack.net/not-me#tok",
-                Instant.parse("2026-11-06T09:42:00Z"), false, "iPhone · Safari");
+                Instant.parse("2026-11-06T09:42:00Z"), false, "iPhone · Safari", "https://cgcom.eudistack.net");
 
         MimeMessage message = capture(sender.sendAccountCreatedNotice("ana@cgcom.es", notice, Locale.ENGLISH),
                 "cgcom");

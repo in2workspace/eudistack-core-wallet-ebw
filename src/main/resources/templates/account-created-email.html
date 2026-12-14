@@ -15,20 +15,28 @@
                 <tr>
                     <td align="center" style="padding: 12px 40px 32px 40px; font-family: 'Blinker', Arial, Helvetica, sans-serif; font-size: 16px; line-height: 1.5; color: #000000; text-align: center;">
                         <p class="break-long" style="margin: 0 0 16px 0; font-size: 14px; font-weight: 400; overflow-wrap: anywhere;" th:text="${accountCreated} ? #{email.account-created.body(${date}, ${time}, ${deviceName})} : #{email.account-created.added.body(${date}, ${time}, ${deviceName})}">El 30/10/2026 a las 10:42 se creó tu wallet, en el dispositivo «iPhone · Safari».</p>
-                        <p style="margin: 0 0 24px 0; font-size: 14px; font-weight: 400;" th:text="#{email.account-created.hint}">Si has sido tú, no tienes que hacer nada.</p>
-                        <p style="margin: 0 0 16px 0; font-size: 14px; font-weight: 400;" th:text="#{email.account-created.question}">¿No has sido tú?</p>
+                        <!-- UX CGCOM, punto 5: how to come back to the wallet, first; the disavowal second and secondary. -->
+                        <p style="margin: 0 0 16px 0; font-size: 14px; font-weight: 400;" th:text="#{email.account-created.open-hint}">Para volver a tu wallet cuando la necesites, ábrela desde aquí y guárdala en tus favoritos.</p>
 
                         <!-- BUTTON: Outlook desktop ignores padding and inline-block on <a>, so there the cell draws
                              the button (bgcolor + .button-cell padding from the mso block in email-layout head). -->
                         <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center">
                             <tr>
                                 <td align="center" bgcolor="#2D58A7" class="button-cell" style="border-radius: 6px; background-color: #2D58A7;">
-                                    <a th:href="${disavowalUrl}" href="#" target="_blank"
+                                    <a th:href="${walletUrl}" href="#" target="_blank"
                                        style="display: inline-block; font-family: 'Blinker', Arial, Helvetica, sans-serif; font-size: 16px; font-weight: 600; color: #ffffff; padding: 12px 72px; text-decoration: none; border-radius: 6px; background-color: #2D58A7;"
-                                       th:text="#{email.account-created.button}">No he sido yo</a>
+                                       th:text="#{email.account-created.open-button}">Abrir mi wallet</a>
                                 </td>
                             </tr>
                         </table>
+                        <p class="break-long" style="margin: 8px 0 24px 0; font-size: 13px; font-weight: 400; overflow-wrap: anywhere;" th:text="${walletUrl}">https://cgcom.eudistack.net/wallet</p>
+
+                        <p style="margin: 0 0 8px 0; font-size: 14px; font-weight: 400;" th:text="#{email.account-created.hint}">Si has sido tú, no tienes que hacer nada más.</p>
+                        <p style="margin: 0 0 8px 0; font-size: 14px; font-weight: 400;">
+                            <span th:text="#{email.account-created.question}">¿No has sido tú?</span>
+                            <a th:href="${disavowalUrl}" href="#" target="_blank" style="color: #2D58A7; font-weight: 600;"
+                               th:text="#{email.account-created.button}">No he sido yo</a>
+                        </p>
 
                         <p style="margin: 16px 0 0 0; font-size: 13px; font-weight: 400;" th:text="#{email.account-created.expiry(${linkExpiresAt})}">El enlace caduca el 06/11/2026.</p>
                     </td>

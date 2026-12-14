@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (hotfix/cgcom-ux-improvements, pending client approval)
+
+- **Wallet-created email says how to come back (UX review CGCOM, point 5)**: the email sent when a wallet is created or gets a passkey through an onboarding ticket now leads with "Abrir mi wallet" and the address written out ("guárdala en tus favoritos"); "¿No has sido tú? No he sido yo" stays, as a link instead of the main button, so it no longer reads as an alarm. `AccountCreatedNotice` carries the tenant's `ebw.wallet_url`. Texts in es, ca and en.
+
 ### Changed (EUD-390, version 2.5.0)
 
 - **EUD-390 — The Wallet Unit Service compiles without the private audit starter** (DT-002 AD-12). Gradle builds in two modes, chosen by `enableAudit`: it turns on by itself with GitHub Packages credentials (`GITHUB_TOKEN` or `gpr.token`) and is forced with `-PenableAudit=true|false`. Forced on without credentials, the build fails with a message instead of falling back to the public mode.

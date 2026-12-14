@@ -136,6 +136,7 @@ public class SmtpEmailSender implements EmailSender {
                 DATE, EMAIL_DATE.format(notice.createdAt().atZone(zone)),
                 TIME, EMAIL_TIME.format(notice.createdAt().atZone(zone)),
                 "disavowalUrl", notice.disavowalUrl(),
+                "walletUrl", notice.walletUrl(),
                 "linkExpiresAt", EMAIL_DATE.format(notice.linkExpiresAt().atZone(zone)),
                 "accountCreated", notice.accountCreated()), DEVICE_NAME, notice.deviceName()), locale);
     }
