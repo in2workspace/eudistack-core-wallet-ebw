@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org" th:lang="${#locale.language}" lang="es">
 <head th:replace="~{fragments/email-layout :: head(title=#{email.new-passkey.subject})}">
-    <title>Se ha añadido una passkey a tu wallet</title>
+    <title>Se ha añadido una llave de acceso a tu cartera</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #ffffff; font-family: 'Blinker', Arial, Helvetica, sans-serif;">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color: #ffffff;">
@@ -13,15 +13,15 @@
                 <!-- CONTENT (EUD-8 wireframes, "Passkey nueva"; FR-10): only when the session did not register a device. -->
                 <tr>
                     <td align="center" style="padding: 12px 40px 32px 40px; font-family: 'Blinker', Arial, Helvetica, sans-serif; font-size: 16px; line-height: 1.5; color: #000000; text-align: center;">
-                        <p style="margin: 0 0 16px 0; font-size: 14px; font-weight: 400;" th:text="#{email.new-passkey.body(${date}, ${time})}">El 30/10/2026 a las 10:42 se añadió una passkey nueva a tu wallet.</p>
-                        <p style="margin: 0; font-size: 14px; font-weight: 400;" th:text="#{email.new-passkey.hint}">Si has sido tú, no tienes que hacer nada. Si no, entra en tu wallet y revisa tus dispositivos.</p>
+                        <p style="margin: 0 0 16px 0; font-size: 14px; font-weight: 400;" th:text="#{email.new-passkey.body(${date}, ${time})}">El 30/10/2026 a las 10:42 se añadió una llave de acceso nueva a tu cartera.</p>
+                        <p style="margin: 0; font-size: 14px; font-weight: 400;" th:text="#{email.new-passkey.hint}">Si has sido tú, no tienes que hacer nada. Si no, entra en tu cartera y revisa tus móviles y ordenadores.</p>
                         <th:block th:if="${devicesUrl != null}"><th:block th:replace="~{fragments/devices-button :: button(${devicesUrl})}"></th:block></th:block>
                     </td>
                 </tr>
 
                 <tr th:replace="~{fragments/email-layout :: footer(${branding}, ~{::footerText})}">
                     <td>
-                        <span th:fragment="footerText" th:if="${devicesUrl != null}" style="font-size: 12px; font-weight: 400;" th:text="#{email.devices.footer}">El enlace abre tu wallet y te pide entrar: desde este email no se cambia nada.</span>
+                        <span th:fragment="footerText" th:if="${devicesUrl != null}" style="font-size: 12px; font-weight: 400;" th:text="#{email.devices.footer}">El enlace abre tu cartera y te pide entrar. Desde este correo no se cambia nada.</span>
                     </td>
                 </tr>
             </table>

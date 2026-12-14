@@ -38,7 +38,7 @@ class VerificationCodeEmailTemplateTest {
                 .contains("background-color: #EBF0F7; border: 1px solid #8EACE1")
                 .contains(">482193</span>")
                 .contains("It expires in 10 minutes.")
-                .contains("If you did not ask for it, ignore this email: nobody can sign in without the code.")
+                .contains("If you did not ask for it, ignore this email. Nobody can sign in without the code.")
                 .contains("family=Blinker")
                 .doesNotContain("<img")
                 .doesNotContain("background-image");

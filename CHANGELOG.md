@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed (hotfix/cgcom-ux-improvements, pending client approval)
 
+- **Plain language in the holder emails (UX review CGCOM)**: the emails say "cartera digital" (ca: "cartera digital", en: "digital wallet") instead of "wallet", and "llave de acceso" (ca: "clau d'accés") instead of "passkey" in es and ca; "dispositivo" becomes "móvil u ordenador" and "revocar" becomes "quitar el acceso". The wallet-created email follows the approved proposal (subject, body, button "Abrir mi cartera"). Texts only; keys unchanged.
 - **Wallet-created email says how to come back (UX review CGCOM, point 5)**: the email sent when a wallet is created or gets a passkey through an onboarding ticket now leads with "Abrir mi wallet" and the address written out ("guárdala en tus favoritos"); "¿No has sido tú? No he sido yo" stays, as a link instead of the main button, so it no longer reads as an alarm. `AccountCreatedNotice` carries the tenant's `ebw.wallet_url`. Texts in es, ca and en.
 
 ### Changed (EUD-390, version 2.5.0)
