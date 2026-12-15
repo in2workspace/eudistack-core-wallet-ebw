@@ -8,6 +8,8 @@ import com.eudistack.ebw.domain.model.exception.InvalidOtpException;
 import com.eudistack.ebw.domain.model.exception.InvalidSessionException;
 import com.eudistack.ebw.domain.model.exception.InvalidTicketException;
 import com.eudistack.ebw.domain.model.exception.OnboardingDisabledException;
+import com.eudistack.ebw.domain.model.exception.OnboardingTicketNotFoundException;
+import com.eudistack.ebw.domain.model.exception.OnboardingTicketOpenedException;
 import com.eudistack.ebw.domain.model.exception.OtpExpiredException;
 import com.eudistack.ebw.domain.model.exception.PasskeyPrfUnsupportedException;
 import com.eudistack.ebw.domain.model.exception.RateLimitExceededException;
@@ -78,6 +80,16 @@ public class AuthProblemExceptionHandler {
     @ExceptionHandler(OnboardingDisabledException.class)
     public ResponseEntity<ProblemDetail> handleOnboardingDisabled(OnboardingDisabledException ex) {
         return problem(HttpStatus.FORBIDDEN, AuthProblems.ONBOARDING_DISABLED);
+    }
+
+    @ExceptionHandler(OnboardingTicketNotFoundException.class)
+    public ResponseEntity<ProblemDetail> handleTicketNotFound(OnboardingTicketNotFoundException ex) {
+        return problem(HttpStatus.NOT_FOUND, AuthProblems.TICKET_NOT_FOUND);
+    }
+
+    @ExceptionHandler(OnboardingTicketOpenedException.class)
+    public ResponseEntity<ProblemDetail> handleTicketOpened(OnboardingTicketOpenedException ex) {
+        return problem(HttpStatus.CONFLICT, AuthProblems.TICKET_OPENED);
     }
 
     @ExceptionHandler(InvalidOtpException.class)

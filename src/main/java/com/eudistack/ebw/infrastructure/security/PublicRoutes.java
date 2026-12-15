@@ -27,6 +27,10 @@ public final class PublicRoutes {
                     // Redemption (optional session) and "it was not me": validated by the endpoints.
                     "/api/v1/auth/onboarding-tickets/redeem",
                     "/api/v1/auth/onboarding-tickets/disavowals"),
+            // Status and withdrawal of a ticket by the system that requested it: same system token.
+            ServerWebExchangeMatchers.pathMatchers(HttpMethod.GET, "/api/v1/onboarding-tickets/*"),
+            ServerWebExchangeMatchers.pathMatchers(HttpMethod.HEAD, "/api/v1/onboarding-tickets/*"),
+            ServerWebExchangeMatchers.pathMatchers(HttpMethod.DELETE, "/api/v1/onboarding-tickets/*"),
             ServerWebExchangeMatchers.pathMatchers("/health", "/health/**"),
             // EUDISTACK-413: public wallet discovery endpoint (AC-03 — no auth required).
             // The canonical path is served by WellKnownCanonicalHandler at Netty level

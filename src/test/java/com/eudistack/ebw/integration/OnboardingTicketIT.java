@@ -1000,4 +1000,284 @@ class OnboardingTicketIT extends IntegrationTestBase {
                 + " AND action = 'PREREGISTRATION_EXPIRED'")).isEqualTo(1);
         assertThat(countInTestTenant("audit_log WHERE metadata LIKE '%" + email + "%'")).isZero();
     }
+
+    // ------------------------------------------------------------------ status and withdrawal by the requesting system
+
+    private static final String OTHER_SYSTEM = "other-machine.example.org";
+
+    private static final java.util.concurrent.atomic.AtomicInteger ADDRESSES = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** A client address of its own: the redemption budget is per address and the other tests spend the local one. */
+    private static String freshAddress() {
+        var n = ADDRESSES.incrementAndGet();
+        return "198.51.100.1, 10.77." + (n / 250) + "." + (n % 250) + ", 10.0.0.9";
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> redeemFresh(String ticket) {
+        return redeem(ticket, TEST_TENANT, null, freshAddress()).expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody();
+    }
+
+    private WebTestClient.RequestHeadersSpec<?> forTicket(WebTestClient.RequestHeadersUriSpec<?> method, String host,
+                                                           String tenant, String token, Object ticketId) {
+        return method.uri("/api/v1/onboarding-tickets/{id}", ticketId)
+                .header(TenantDomainWebFilter.HEADER_X_TENANT, tenant)
+                .header("X-Forwarded-Proto", "https")
+                .header("X-Forwarded-Host", host)
+                .headers(h -> {
+                    if (token != null) {
+                        h.setBearerAuth(token);
+                    }
+                });
+    }
+
+    private WebTestClient.ResponseSpec statusOfTicket(String token, Object ticketId) {
+        return forTicket(webClient.get(), PUBLIC_HOST, TEST_TENANT, token, ticketId).exchange();
+    }
+
+    private WebTestClient.ResponseSpec withdrawTicket(String token, Object ticketId) {
+        return forTicket(webClient.delete(), PUBLIC_HOST, TEST_TENANT, token, ticketId).exchange();
+    }
+
+    private String otherSystemToken() {
+        return VERIFIER_KEYS.token(ISSUER, TEST_TENANT, claims -> claims.subject(OTHER_SYSTEM));
+    }
+
+    /** Requests a ticket and returns its response: {@code onboardingUrl}, {@code expiresIn}, {@code ticketId}. */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> issue(String email) {
+        return requestTicket(adminToken(), Map.of("email", email, "credentialOffer", OFFER))
+                .expectStatus().isCreated().expectBody(Map.class).returnResult().getResponseBody();
+    }
+
+    private static String ticketOf(Map<String, Object> issued) {
+        var url = (String) issued.get("onboardingUrl");
+        return url.substring(url.indexOf('#') + 1);
+    }
+
+    @Test
+    void requestTicket_answersTheTicketIdOfThePreregistration() {
+        // Arrange + Act
+        var email = email("id");
+        var issued = issue(email);
+
+        // Assert
+        var id = UUID.fromString((String) issued.get("ticketId"));
+        assertThat(countInTestTenant("onboarding_preregistration WHERE id = '" + id + "' AND email = '" + email + "'"))
+                .isEqualTo(1);
+        assertThat(issued).containsOnlyKeys("onboardingUrl", "expiresIn", "ticketId");
+    }
+
+    @Test
+    void ticketStatus_pendingThenOpenedAfterRedemption() {
+        // Arrange
+        var issued = issue(email("status"));
+        var id = issued.get("ticketId");
+
+        // Act + Assert
+        statusOfTicket(adminToken(), id).expectStatus().isOk().expectBody().jsonPath("$.status").isEqualTo("pending");
+        redeemFresh(ticketOf(issued));
+        statusOfTicket(adminToken(), id).expectStatus().isOk().expectBody().jsonPath("$.status").isEqualTo("opened");
+    }
+
+    @Test
+    void ticketStatus_withoutSystemToken_isRejectedAndSessionTokenIsNotAccepted() {
+        // Arrange
+        var id = issue(email("auth")).get("ticketId");
+
+        // Act + Assert
+        statusOfTicket(null, id).expectStatus().isUnauthorized();
+        statusOfTicket("not-a-token", id).expectStatus().isUnauthorized();
+        withdrawTicket(null, id).expectStatus().isUnauthorized();
+        withdrawTicket("not-a-token", id).expectStatus().isUnauthorized();
+        var withoutPower = VERIFIER_KEYS.token(ISSUER, TEST_TENANT, "LEARCredentialEmployee",
+                List.of(TestSystemTokens.onboardingPower(TEST_TENANT)), Instant.now().plusSeconds(60));
+        statusOfTicket(withoutPower, id).expectStatus().isForbidden();
+        withdrawTicket(withoutPower, id).expectStatus().isForbidden();
+        assertThat(countInTestTenant("onboarding_preregistration WHERE id = '" + id + "'")).isEqualTo(1);
+    }
+
+    @Test
+    void ticketStatusAndWithdrawal_ofAnotherSystem_answerNotFoundLikeAnUnknownId() {
+        // Arrange
+        var id = issue(email("foreign")).get("ticketId");
+        byte[] unknown = statusOfTicket(adminToken(), UUID.randomUUID()).expectStatus().isNotFound()
+                .expectBody().returnResult().getResponseBody();
+
+        // Act + Assert: the same body as for an unknown id, for GET and for DELETE
+        var foreignStatus = statusOfTicket(otherSystemToken(), id).expectStatus().isNotFound()
+                .expectBody().returnResult().getResponseBody();
+        var foreignWithdrawal = withdrawTicket(otherSystemToken(), id).expectStatus().isNotFound()
+                .expectBody().returnResult().getResponseBody();
+        // Only "instance" (the path the caller itself asked for) differs
+        assertThat(withoutInstance(foreignStatus)).isEqualTo(withoutInstance(unknown));
+        assertThat(withoutInstance(foreignWithdrawal)).isEqualTo(withoutInstance(unknown));
+        assertThat(new String(unknown)).contains("ticket_not_found");
+        assertThat(countInTestTenant("onboarding_preregistration WHERE id = '" + id + "' AND redeemed_at IS NULL"))
+                .isEqualTo(1);
+        statusOfTicket(adminToken(), id).expectStatus().isOk();
+    }
+
+    @Test
+    void ticketStatusAndWithdrawal_ofAnotherTenant_answerNotFoundAndLeaveItIntact() {
+        // Arrange: the ticket of tenant A, asked on tenant B by a valid system of B with the same name
+        var id = issue(email("tenant")).get("ticketId");
+        var host = RESTRICTED_TENANT + ".eudistack.test";
+        var tokenOfB = VERIFIER_KEYS.token("https://" + host + "/verifier", RESTRICTED_TENANT);
+
+        // Act + Assert
+        forTicket(webClient.get(), host, RESTRICTED_TENANT, tokenOfB, id).exchange()
+                .expectStatus().isNotFound().expectBody().jsonPath("$.type").isEqualTo("ticket_not_found");
+        forTicket(webClient.delete(), host, RESTRICTED_TENANT, tokenOfB, id).exchange()
+                .expectStatus().isNotFound().expectBody().jsonPath("$.type").isEqualTo("ticket_not_found");
+        // The token of tenant A is not valid on tenant B at all
+        forTicket(webClient.delete(), host, RESTRICTED_TENANT, adminToken(), id).exchange()
+                .expectStatus().is4xxClientError();
+        assertThat(countInTestTenant("onboarding_preregistration WHERE id = '" + id + "'")).isEqualTo(1);
+    }
+
+    @Test
+    void ticketStatus_malformedExpiredOrDeleted_answerNotFound() {
+        // Arrange
+        var expired = UUID.randomUUID();
+        sql("INSERT INTO onboarding_preregistration (id, token_hash, email, requested_by, expires_at)"
+                + " VALUES ('" + expired + "', '" + expired.toString().replace("-", "") + "', '" + email("expired")
+                + "', 'portal-machine.example.org', now() - interval '1 minute')");
+
+        // Act + Assert
+        statusOfTicket(adminToken(), "not-a-uuid").expectStatus().isNotFound();
+        withdrawTicket(adminToken(), "not-a-uuid").expectStatus().isNotFound();
+        statusOfTicket(adminToken(), expired).expectStatus().isNotFound();
+        withdrawTicket(adminToken(), expired).expectStatus().isNotFound();
+        assertThat(countInTestTenant("onboarding_preregistration WHERE id = '" + expired + "'")).isEqualTo(1);
+    }
+
+    @Test
+    void withdrawal_notOpened_deletesItAndTheHolderCanNoLongerOpenIt() {
+        // Arrange
+        var email = email("withdraw");
+        var issued = issue(email);
+        var id = issued.get("ticketId");
+
+        // Act
+        withdrawTicket(adminToken(), id).expectStatus().isNoContent().expectBody().isEmpty();
+
+        // Assert
+        assertThat(countInTestTenant("onboarding_preregistration WHERE id = '" + id + "'")).isZero();
+        redeem(ticketOf(issued), TEST_TENANT, null, freshAddress()).expectStatus().isUnauthorized()
+                .expectBody().jsonPath("$.type").isEqualTo("invalid_ticket");
+        statusOfTicket(adminToken(), id).expectStatus().isNotFound();
+        withdrawTicket(adminToken(), id).expectStatus().isNotFound();
+        assertThat(countInTestTenant("audit_log WHERE action = 'ONBOARDING_TICKET_WITHDRAWN'"
+                + " AND entity_id = '" + id + "' AND metadata LIKE '%portal-machine.example.org%'")).isEqualTo(1);
+        assertThat(countInTestTenant("audit_log WHERE metadata LIKE '%" + email + "%'")).isZero();
+    }
+
+    @Test
+    void withdrawal_opened_answers409TicketOpenedAndKeepsIt() {
+        // Arrange
+        var issued = issue(email("opened"));
+        var id = issued.get("ticketId");
+        redeemFresh(ticketOf(issued));
+
+        // Act + Assert
+        withdrawTicket(adminToken(), id).expectStatus().isEqualTo(HttpStatus.CONFLICT)
+                .expectBody().jsonPath("$.type").isEqualTo("ticket_opened");
+        assertThat(countInTestTenant("onboarding_preregistration WHERE id = '" + id + "' AND redeemed_at IS NOT NULL"))
+                .isEqualTo(1);
+        assertThat(countInTestTenant("audit_log WHERE action = 'ONBOARDING_TICKET_WITHDRAWN'"
+                + " AND entity_id = '" + id + "'")).isZero();
+    }
+
+    @Test
+    void withdrawalAndRedemptionAtTheSameTime_exactlyOneWins() {
+        // Arrange + Act + Assert: many rounds, each with its own ticket, started together
+        var withdrawnRounds = 0;
+        var openedRounds = 0;
+        for (int round = 0; round < 25; round++) {
+            var issued = issue(email("race"));
+            var id = issued.get("ticketId");
+            var ticket = ticketOf(issued);
+            var go = new java.util.concurrent.CountDownLatch(1);
+            var withdrawal = CompletableFuture.supplyAsync(() -> {
+                await(go);
+                return withdrawTicket(adminToken(), id).expectBody().returnResult().getStatus().value();
+            });
+            var redemption = CompletableFuture.supplyAsync(() -> {
+                await(go);
+                return redeem(ticket, TEST_TENANT, null, freshAddress()).expectBody().returnResult().getStatus().value();
+            });
+            go.countDown();
+            var withdrawStatus = withdrawal.join();
+            var redeemStatus = redemption.join();
+
+            if (withdrawStatus == 204) {
+                withdrawnRounds++;
+                assertThat(redeemStatus).as("redemption after a withdrawal").isEqualTo(401);
+                assertThat(countInTestTenant("onboarding_preregistration WHERE id = '" + id + "'")).isZero();
+            } else {
+                openedRounds++;
+                assertThat(withdrawStatus).as("withdrawal after a redemption").isEqualTo(409);
+                assertThat(redeemStatus).as("redemption that won").isEqualTo(200);
+                assertThat(countInTestTenant("onboarding_preregistration WHERE id = '" + id
+                        + "' AND redeemed_at IS NOT NULL")).isEqualTo(1);
+            }
+        }
+        assertThat(withdrawnRounds + openedRounds).isEqualTo(25);
+    }
+
+    private static String withoutInstance(byte[] body) {
+        return new String(body).replaceAll("\"instance\":\"[^\"]*\"", "");
+    }
+
+    private static String bodyOf(WebTestClient.ResponseSpec response) {
+        var body = response.expectBody().returnResult().getResponseBody();
+        return body == null ? "" : new String(body);
+    }
+
+    private static void await(java.util.concurrent.CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    void statusAndWithdrawal_neverPutTheEmailTheTicketOrTheOfferInLogsAuditOrAnswers() {
+        // Arrange
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        var email = email("secret");
+        var secondEmail = email("secret2");
+        try {
+            var opened = issue(email);
+            var withdrawn = issue(secondEmail);
+            var answers = new ArrayList<String>();
+
+            // Act
+            redeemFresh(ticketOf(opened));
+            answers.add(bodyOf(statusOfTicket(adminToken(), opened.get("ticketId"))));
+            answers.add(bodyOf(withdrawTicket(adminToken(), opened.get("ticketId"))));
+            answers.add(bodyOf(withdrawTicket(adminToken(), withdrawn.get("ticketId"))));
+            answers.add(bodyOf(statusOfTicket(otherSystemToken(), withdrawn.get("ticketId"))));
+
+            // Assert
+            var secrets = List.of(email, secondEmail, ticketOf(opened), ticketOf(withdrawn), OFFER,
+                    "credential_offer_uri");
+            var logged = appender.list.stream().map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage)
+                    .toList();
+            for (var secret : secrets) {
+                assertThat(logged).as("logs, secret " + secret.length()).noneMatch(line -> line.contains(secret));
+                assertThat(answers).as("answers").noneMatch(answer -> answer.contains(secret));
+                assertThat(countInTestTenant("audit_log WHERE metadata LIKE '%" + secret + "%'")).isZero();
+            }
+        } finally {
+            logger.detachAppender(appender);
+        }
+    }
 }

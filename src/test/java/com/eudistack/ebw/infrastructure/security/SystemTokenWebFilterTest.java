@@ -84,6 +84,70 @@ class SystemTokenWebFilterTest {
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 
+    private static MockServerWebExchange ticket(MockServerHttpRequest.BaseBuilder<?> builder) {
+        return MockServerWebExchange.from(builder
+                .header("Authorization", "Bearer system-token")
+                .header("X-Forwarded-Proto", "https")
+                .header("X-Forwarded-Host", "sandbox.stg.eudistack.net"));
+    }
+
+    private static final String ONE_TICKET = "/api/v1/onboarding-tickets/0b0d3c1e-6a53-4b53-9a0e-1f1b3d6f2a11";
+
+    @Test
+    void filter_getAndDeleteOfOneTicket_areVerifiedLikeTheRequest() {
+        // Arrange
+        when(tokenVerifier.verify("system-token", "sandbox", "https://sandbox.stg.eudistack.net/verifier"))
+                .thenReturn(Mono.just(new SystemCaller("portal")));
+        var get = ticket(MockServerHttpRequest.get(ONE_TICKET));
+        var delete = ticket(MockServerHttpRequest.delete(ONE_TICKET + ";x=1"));
+        var head = ticket(MockServerHttpRequest.head(ONE_TICKET));
+
+        // Act
+        StepVerifier.create(run(get)).verifyComplete();
+        StepVerifier.create(run(delete)).verifyComplete();
+        StepVerifier.create(run(head)).verifyComplete();
+
+        // Assert
+        assertThat(chainCalls).hasValue(3);
+        assertThat((SystemCaller) get.getAttribute(SystemTokenWebFilter.SYSTEM_CALLER_ATTRIBUTE))
+                .isEqualTo(new SystemCaller("portal"));
+        assertThat((SystemCaller) delete.getAttribute(SystemTokenWebFilter.SYSTEM_CALLER_ATTRIBUTE))
+                .isEqualTo(new SystemCaller("portal"));
+    }
+
+    @Test
+    void filter_getOrDeleteOfOneTicketWithABadToken_isRejectedBeforeTheController() {
+        // Arrange
+        when(tokenVerifier.verify(anyString(), any(), anyString()))
+                .thenReturn(Mono.error(SystemTokenRejectedException.invalidToken("bad")));
+        var get = ticket(MockServerHttpRequest.get(ONE_TICKET));
+        var delete = ticket(MockServerHttpRequest.delete(ONE_TICKET));
+
+        // Act
+        StepVerifier.create(run(get)).verifyComplete();
+        StepVerifier.create(run(delete)).verifyComplete();
+
+        // Assert
+        assertThat(chainCalls).hasValue(0);
+        assertThat(get.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(delete.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void filter_otherMethodsAndTheCollectionWithGet_areNotSystemRoutes() {
+        // Arrange
+        var put = ticket(MockServerHttpRequest.put(ONE_TICKET));
+        var listing = ticket(MockServerHttpRequest.get("/api/v1/onboarding-tickets"));
+
+        // Act
+        StepVerifier.create(run(put)).verifyComplete();
+        StepVerifier.create(run(listing)).verifyComplete();
+
+        // Assert: the session chain decides (they are not public routes)
+        assertThat(chainCalls).hasValue(2);
+        verifyNoInteractions(tokenVerifier);
+    }
+
     @Test
     void filter_validToken_storesTheCallerAndContinues() {
         // Arrange

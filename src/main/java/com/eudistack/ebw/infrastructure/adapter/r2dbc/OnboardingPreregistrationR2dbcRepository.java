@@ -2,6 +2,8 @@ package com.eudistack.ebw.infrastructure.adapter.r2dbc;
 
 import com.eudistack.ebw.domain.model.ExpiredPreregistration;
 import com.eudistack.ebw.domain.model.OnboardingPreregistration;
+import com.eudistack.ebw.domain.model.OnboardingTicketStatus;
+import com.eudistack.ebw.domain.model.OnboardingTicketWithdrawal;
 import com.eudistack.ebw.domain.repository.OnboardingPreregistrationRepository;
 import io.r2dbc.spi.Readable;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -36,6 +38,18 @@ public class OnboardingPreregistrationR2dbcRepository implements OnboardingPrere
             "UPDATE onboarding_preregistration SET expires_at = GREATEST(expires_at, :until) WHERE id = :id";
 
     private static final String FIND_SQL = "SELECT " + COLUMNS + " FROM onboarding_preregistration WHERE id = :id";
+
+    /** A redeemed row counts while it exists (it is kept until the registration ticket ends); a pending one until it expires. */
+    private static final String STATUS_SQL = """
+            SELECT redeemed_at IS NOT NULL AS opened FROM onboarding_preregistration
+            WHERE id = :id AND requested_by = :requestedBy AND (redeemed_at IS NOT NULL OR expires_at > now())
+            """;
+
+    private static final String WITHDRAW_SQL = """
+            DELETE FROM onboarding_preregistration
+            WHERE id = :id AND requested_by = :requestedBy AND redeemed_at IS NULL AND expires_at > now()
+            RETURNING id
+            """;
 
     private static final String DELETE_SQL = "DELETE FROM onboarding_preregistration WHERE id = :id";
 
@@ -97,6 +111,34 @@ public class OnboardingPreregistrationR2dbcRepository implements OnboardingPrere
                 .bind("id", id)
                 .map((row, metadata) -> toPreregistration(row))
                 .one();
+    }
+
+    @Override
+    public Mono<OnboardingTicketStatus> statusOf(UUID id, String requestedBy) {
+        return databaseClient.sql(STATUS_SQL)
+                .bind("id", id)
+                .bind("requestedBy", requestedBy)
+                .map((row, metadata) -> Boolean.TRUE.equals(row.get("opened", Boolean.class))
+                        ? OnboardingTicketStatus.OPENED : OnboardingTicketStatus.PENDING)
+                .one();
+    }
+
+    /**
+     * The DELETE takes the row lock: a concurrent redemption either commits first (the DELETE then re-reads the row,
+     * sees {@code redeemed_at} and deletes nothing) or waits for the DELETE (and finds no row). When nothing is
+     * deleted, a new statement tells "opened" from "not found" with the committed state.
+     */
+    @Override
+    public Mono<OnboardingTicketWithdrawal> withdraw(UUID id, String requestedBy) {
+        return databaseClient.sql(WITHDRAW_SQL)
+                .bind("id", id)
+                .bind("requestedBy", requestedBy)
+                .map((row, metadata) -> OnboardingTicketWithdrawal.WITHDRAWN)
+                .one()
+                .switchIfEmpty(Mono.defer(() -> statusOf(id, requestedBy)
+                        .map(status -> status == OnboardingTicketStatus.OPENED
+                                ? OnboardingTicketWithdrawal.OPENED : OnboardingTicketWithdrawal.NOT_FOUND)
+                        .defaultIfEmpty(OnboardingTicketWithdrawal.NOT_FOUND)));
     }
 
     @Override

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (hotfix/cgcom-ux-improvements, pending client approval)
+
+- **The requesting system can see and withdraw its onboarding ticket**: `POST /onboarding-tickets` also answers `ticketId` (the id of the pre-registration; not a secret, no access). `GET /onboarding-tickets/{ticketId}` answers `{"status":"pending"|"opened"}` and `DELETE /onboarding-tickets/{ticketId}` withdraws it in one atomic `DELETE` only if it is not redeemed and not expired: `204` withdrawn, `409 ticket_opened` if the holder opened it, `404 ticket_not_found` in any other case. Both routes use the same system token and tenant as the request, and only see the tickets that same system requested (another system, another tenant, an unknown, malformed or expired-unopened id: the same `404`). Audit event `ONBOARDING_TICKET_WITHDRAWN` (id and system only).
+
 ### Changed (hotfix/cgcom-ux-improvements, pending client approval)
 
 - **Wallet-created email, clearer layout**: a title, one main action ("Abrir mi cartera") with its address, and the security notice (date, device, "No he sido yo") in its own box. New keys `email.account-created.title` and `email.account-created.added.title`. CGCOM shows its logo (`email-branding.yaml`; needs `tenants/cgcom/email/logo.png` of eudistack-platform-assets published first).

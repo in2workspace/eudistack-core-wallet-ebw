@@ -21,8 +21,8 @@ import org.springframework.web.util.pattern.PathPatternParser;
 import reactor.core.publisher.Mono;
 
 /**
- * Authenticates {@code POST /onboarding-tickets} with a system token of the tenant's Verifier
- * (design §2.6, AD-9). Only that route: the session filter never accepts a system token (it is
+ * Authenticates {@code POST /onboarding-tickets}, and {@code GET} and {@code DELETE /onboarding-tickets/{id}}, with a system token of the tenant's Verifier
+ * (design §2.6, AD-9). Only those routes: the session filter never accepts a system token (it is
  * not signed by this service), and this filter never accepts a session token (its {@code iss} is
  * not the Verifier's). The route is in {@link PublicRoutes} so the session chain lets it through.
  *
@@ -46,6 +46,8 @@ public class SystemTokenWebFilter implements WebFilter, Ordered {
      * variants Spring still routes to the controller (path parameters such as {@code ;x=1}).
      */
     private static final PathPattern ONBOARDING_TICKETS = PathPatternParser.defaultInstance.parse(ONBOARDING_TICKETS_PATH);
+    /** One ticket: status (GET, and HEAD that WebFlux routes to it) and withdrawal (DELETE). */
+    private static final PathPattern ONBOARDING_TICKET = PathPatternParser.defaultInstance.parse(ONBOARDING_TICKETS_PATH + "/*");
     /** After the Spring Security chain (-100) and the tenant filter (-200). */
     static final int ORDER = -50;
     private static final String BEARER_PREFIX = "Bearer ";
@@ -75,8 +77,7 @@ public class SystemTokenWebFilter implements WebFilter, Ordered {
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         var request = exchange.getRequest();
-        if (!HttpMethod.POST.equals(request.getMethod())
-                || !ONBOARDING_TICKETS.matches(request.getPath().pathWithinApplication())) {
+        if (!isSystemRoute(request)) {
             return chain.filter(exchange);
         }
         return Mono.deferContextual(ctx -> tokenVerifier.verify(bearer(request),
@@ -94,6 +95,16 @@ public class SystemTokenWebFilter implements WebFilter, Ordered {
                     log.error("System token not checked, the Verifier keys are unavailable: {}", e.getMessage());
                     return write(exchange, HttpStatus.SERVICE_UNAVAILABLE, AuthProblems.SERVICE_UNAVAILABLE);
                 });
+    }
+
+    private static boolean isSystemRoute(ServerHttpRequest request) {
+        var path = request.getPath().pathWithinApplication();
+        var method = request.getMethod();
+        if (HttpMethod.POST.equals(method)) {
+            return ONBOARDING_TICKETS.matches(path);
+        }
+        return ONBOARDING_TICKET.matches(path)
+                && (HttpMethod.GET.equals(method) || HttpMethod.HEAD.equals(method) || HttpMethod.DELETE.equals(method));
     }
 
     private static String bearer(ServerHttpRequest request) {
