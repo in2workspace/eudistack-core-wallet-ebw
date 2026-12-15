@@ -14,9 +14,8 @@
                      registered, with its name). Without the system that requested the ticket (EUD-315 P12, design 1.4.0). -->
                 <tr>
                     <td align="center" style="padding: 12px 40px 32px 40px; font-family: 'Blinker', Arial, Helvetica, sans-serif; font-size: 16px; line-height: 1.5; color: #000000; text-align: center;">
-                        <p class="break-long" style="margin: 0 0 16px 0; font-size: 14px; font-weight: 400; overflow-wrap: anywhere;" th:text="${accountCreated} ? #{email.account-created.body(${date}, ${time}, ${deviceName})} : #{email.account-created.added.body(${date}, ${time}, ${deviceName})}">Creaste tu cartera digital el 30/10/2026 a las 10:42, en «iPhone · Safari».</p>
-                        <!-- UX CGCOM, punto 5: how to come back to the wallet, first; the disavowal second and secondary. -->
-                        <p style="margin: 0 0 16px 0; font-size: 14px; font-weight: 400;" th:text="#{email.account-created.open-hint}">Para volver a tu cartera, usa el botón. Guarda la dirección en tus favoritos.</p>
+                        <h1 style="margin: 0 0 12px 0; font-family: 'Blinker', Arial, Helvetica, sans-serif; font-size: 24px; line-height: 1.3; font-weight: 700; color: #000000;" th:text="${accountCreated} ? #{email.account-created.title} : #{email.account-created.added.title}">Tu cartera digital está lista</h1>
+                        <p style="margin: 0 0 24px 0; font-size: 16px; font-weight: 400;" th:text="#{email.account-created.open-hint}">Para volver a tu cartera, usa el botón. Guarda la dirección en tus favoritos.</p>
 
                         <!-- BUTTON: Outlook desktop ignores padding and inline-block on <a>, so there the cell draws
                              the button (bgcolor + .button-cell padding from the mso block in email-layout head). -->
@@ -29,16 +28,25 @@
                                 </td>
                             </tr>
                         </table>
-                        <p class="break-long" style="margin: 8px 0 24px 0; font-size: 13px; font-weight: 400; overflow-wrap: anywhere;" th:text="${walletUrl}">https://cgcom.eudistack.net/wallet</p>
-
-                        <p style="margin: 0 0 8px 0; font-size: 14px; font-weight: 400;" th:text="#{email.account-created.hint}">Si has sido tú, no tienes que hacer nada más.</p>
-                        <p style="margin: 0 0 8px 0; font-size: 14px; font-weight: 400;">
-                            <span th:text="#{email.account-created.question}">¿No has sido tú?</span>
-                            <a th:href="${disavowalUrl}" href="#" target="_blank" style="color: #2D58A7; font-weight: 600;"
-                               th:text="#{email.account-created.button}">No he sido yo</a>
+                        <p class="break-long" style="margin: 12px 0 32px 0; font-size: 14px; font-weight: 400; overflow-wrap: anywhere;">
+                            <a th:href="${walletUrl}" href="#" target="_blank" style="color: #2D58A7;" th:text="${walletUrl}">https://cgcom.eudistack.net/wallet</a>
                         </p>
 
-                        <p style="margin: 16px 0 0 0; font-size: 13px; font-weight: 400;" th:text="#{email.account-created.expiry(${linkExpiresAt})}">El enlace caduca el 06/11/2026.</p>
+                        <!-- Security notice: what happened, and how to say it was not you. Apart from the main action. -->
+                        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width: 100%;">
+                            <tr>
+                                <td align="left" style="padding: 20px 24px; border: 1px solid #B6CAEC; border-radius: 6px; font-family: 'Blinker', Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.5; color: #000000; text-align: left;">
+                                    <p style="margin: 0 0 4px 0; font-size: 16px; font-weight: 700;" th:text="#{email.account-created.question}">¿No has sido tú?</p>
+                                    <p class="break-long" style="margin: 0 0 12px 0; font-size: 14px; overflow-wrap: anywhere;" th:text="${accountCreated} ? #{email.account-created.body(${date}, ${time}, ${deviceName})} : #{email.account-created.added.body(${date}, ${time}, ${deviceName})}">Creaste tu cartera digital el 30/10/2026 a las 10:42, en «iPhone · Safari».</p>
+                                    <p style="margin: 0 0 12px 0; font-size: 14px;" th:text="#{email.account-created.hint}">Si has sido tú, no tienes que hacer nada más.</p>
+                                    <p style="margin: 0; font-size: 14px;">
+                                        <a th:href="${disavowalUrl}" href="#" target="_blank" style="color: #2D58A7; font-weight: 600;"
+                                           th:text="#{email.account-created.button}">No he sido yo</a>
+                                        <span th:text="#{email.account-created.expiry(${linkExpiresAt})}">El enlace caduca el 06/11/2026.</span>
+                                    </p>
+                                </td>
+                            </tr>
+                        </table>
                     </td>
                 </tr>
 
