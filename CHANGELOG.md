@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-17
+
 ### Changed (EUD-390, version 2.5.0)
 
 - **EUD-390 — The Wallet Unit Service compiles without the private audit starter** (DT-002 AD-12). Gradle builds in two modes, chosen by `enableAudit`: it turns on by itself with GitHub Packages credentials (`GITHUB_TOKEN` or `gpr.token`) and is forced with `-PenableAudit=true|false`. Forced on without credentials, the build fails with a message instead of falling back to the public mode.
@@ -39,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Tenant migrations `V12__wallet_instance.sql` (the design calls it V11, taken by EUD-315) and `V13__session_first_passkey.sql`. Deploy after EUD-315 and with Wallet App 3.22.0: the sessions opened before have no device and the new Wallet App binds or registers it after start-up; an older Wallet App gets `instance_required` on every attestation route.
 - Seed `ebw.default_locale` and `ebw.timezone` per tenant (platform-dev `seed-tenants*.sql`); `ebw.wallet_url` is needed for the "Dispositivos" button of the emails (without it they go without the button).
+
+## [Unreleased]
 
 ### Added (EUD-315, version 2.3.0)
 
