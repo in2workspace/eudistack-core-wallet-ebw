@@ -16,7 +16,7 @@ import java.util.stream.Collectors;
 /**
  * The passkeys of the account: for the Signal API of the Wallet App (EUD-15 AD-4), and for the holder to manage
  * them: which one is the key of this session, when each one gets full permissions, and the names of the active
- * devices registered with it.
+ * devices registered with it (empty for the other keys while the key of the session is locked).
  */
 @Service
 public class ListPasskeysWorkflow {
@@ -52,10 +52,16 @@ public class ListPasskeysWorkflow {
                 .sorted(Comparator.comparing(WalletInstance::createdAt))
                 .collect(Collectors.groupingBy(WalletInstance::registeredPasskeyId,
                         Collectors.mapping(WalletInstance::displayName, Collectors.toList())));
+        // A key added less than 7 days ago sees no device names of the other keys: whoever holds it learns nothing
+        // about the devices of the holder.
+        boolean currentLocked = passkeys.stream()
+                .anyMatch(passkey -> passkey.getId().equals(currentPasskeyId) && passkey.isLockedAt(now));
         return passkeys.stream()
                 .map(passkey -> new PasskeyEntry(passkey, passkey.getId().equals(currentPasskeyId),
                         passkey.isLockedAt(now) ? passkey.getLockedUntil() : null,
-                        namesByPasskey.getOrDefault(passkey.getId(), List.of())))
+                        currentLocked && !passkey.getId().equals(currentPasskeyId)
+                                ? List.of()
+                                : namesByPasskey.getOrDefault(passkey.getId(), List.of())))
                 .toList();
     }
 }

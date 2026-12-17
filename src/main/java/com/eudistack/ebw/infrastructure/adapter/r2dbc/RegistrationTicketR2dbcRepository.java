@@ -29,6 +29,11 @@ public class RegistrationTicketR2dbcRepository implements RegistrationTicketRepo
              WHERE id = :id AND consumed_at IS NULL AND expires_at > now()
             """;
 
+    private static final String REVOKE_BY_USER_SQL = """
+            UPDATE registration_ticket SET consumed_at = now()
+             WHERE user_id = :userId AND consumed_at IS NULL AND expires_at > now()
+            """;
+
     private static final String DELETE_SQL = "DELETE FROM registration_ticket WHERE created_at < :cutoff";
 
     private final DatabaseClient databaseClient;
@@ -62,6 +67,11 @@ public class RegistrationTicketR2dbcRepository implements RegistrationTicketRepo
     @Override
     public Mono<Boolean> consume(UUID id) {
         return databaseClient.sql(CONSUME_SQL).bind("id", id).fetch().rowsUpdated().map(rows -> rows > 0);
+    }
+
+    @Override
+    public Mono<Long> revokeUsableByUserId(UUID userId) {
+        return databaseClient.sql(REVOKE_BY_USER_SQL).bind("userId", userId).fetch().rowsUpdated();
     }
 
     @Override

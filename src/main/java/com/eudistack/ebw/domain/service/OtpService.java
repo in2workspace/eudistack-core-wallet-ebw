@@ -1,6 +1,7 @@
 package com.eudistack.ebw.domain.service;
 
 import com.eudistack.ebw.domain.model.EmailVerification;
+import com.eudistack.ebw.domain.model.OtpPurpose;
 import com.eudistack.ebw.domain.model.exception.InvalidOtpException;
 import com.eudistack.ebw.domain.model.exception.OtpExpiredException;
 import com.eudistack.ebw.domain.model.exception.TooManyAttemptsException;
@@ -38,15 +39,43 @@ public class OtpService {
      * Emits the id of the verification, so it can be audited without the email.
      */
     public Mono<UUID> generateAndSend(String email, Locale locale) {
+        return generateAndSend(email, locale, OtpPurpose.SIGN_IN);
+    }
+
+    /** As {@link #generateAndSend(String, Locale)}; only a code of the same purpose is replaced, and only it verifies. */
+    public Mono<UUID> generateAndSend(String email, Locale locale, OtpPurpose purpose) {
+        return issue(email, purpose)
+                .flatMap(issued -> send(email, issued, locale).thenReturn(issued.verificationId()));
+    }
+
+    /**
+     * Generates and stores a new code (invalidating the previous one of the purpose) without sending it. The caller
+     * decides whether to {@link #send} it: a request for an address that must get nothing still does the same work.
+     */
+    public Mono<IssuedCode> issue(String email, OtpPurpose purpose) {
         var code = randomGenerator.generateOtp(otpLength);
         return hashProvider.hash(code)
                 .flatMap(codeHash -> {
                     var verification = EmailVerification.create(
-                            email, codeHash, Instant.now().plus(otpExpiration));
-                    return verificationRepository.invalidateByEmail(email)
+                            email, codeHash, Instant.now().plus(otpExpiration), purpose);
+                    return verificationRepository.invalidateByEmail(email, purpose)
                             .then(verificationRepository.save(verification));
                 })
-                .flatMap(saved -> emailSender.sendOtp(email, code, locale).thenReturn(saved.getId()));
+                .map(saved -> new IssuedCode(saved.getId(), code));
+    }
+
+    /** Sends a code that {@link #issue} created. */
+    public Mono<Void> send(String email, IssuedCode issued, Locale locale) {
+        return emailSender.sendOtp(email, issued.code(), locale);
+    }
+
+    /** A code that was stored: its verification id and the code itself, which never goes to a log. */
+    public record IssuedCode(UUID verificationId, String code) {
+
+        @Override
+        public String toString() {
+            return "IssuedCode[verificationId=" + verificationId + ", code=[redacted]]";
+        }
     }
 
     /**
@@ -54,7 +83,11 @@ public class OtpService {
      * expired, like an expired code (contract {@code expired_code}).
      */
     public Mono<EmailVerification> verify(String email, String code) {
-        return verificationRepository.findLatestUnusedByEmail(email)
+        return verify(email, code, OtpPurpose.SIGN_IN);
+    }
+
+    public Mono<EmailVerification> verify(String email, String code, OtpPurpose purpose) {
+        return verificationRepository.findLatestUnusedByEmail(email, purpose)
                 .switchIfEmpty(Mono.error(new InvalidOtpException()))
                 .flatMap(verification -> {
                     if (verification.isExpired()) {
@@ -66,7 +99,7 @@ public class OtpService {
                     return hashProvider.verify(code, verification.getCodeHash())
                             .flatMap(matches -> Boolean.TRUE.equals(matches)
                                     ? consume(verification)
-                                    : reject(email, code, verification));
+                                    : reject(email, code, verification, purpose));
                 });
     }
 
@@ -82,22 +115,23 @@ public class OtpService {
                 });
     }
 
-    private Mono<EmailVerification> reject(String email, String code, EmailVerification current) {
+    private Mono<EmailVerification> reject(String email, String code, EmailVerification current,
+                                           OtpPurpose purpose) {
         return verificationRepository.incrementAttempts(current.getId())
                 .flatMap(attempts -> {
                     if (attempts >= maxAttempts) {
                         return Mono.error(new TooManyAttemptsException());
                     }
-                    return matchesReplacedCode(email, code)
+                    return matchesReplacedCode(email, code, purpose)
                             .flatMap(replaced -> Mono.<EmailVerification>error(Boolean.TRUE.equals(replaced)
                                     ? new OtpExpiredException()
                                     : new InvalidOtpException()));
                 });
     }
 
-    private Mono<Boolean> matchesReplacedCode(String email, String code) {
+    private Mono<Boolean> matchesReplacedCode(String email, String code, OtpPurpose purpose) {
         Flux<EmailVerification> replaced = verificationRepository
-                .findReplacedSince(email, Instant.now().minus(otpExpiration));
+                .findReplacedSince(email, purpose, Instant.now().minus(otpExpiration));
         return replaced.concatMap(previous -> hashProvider.verify(code, previous.getCodeHash()))
                 .any(Boolean.TRUE::equals);
     }

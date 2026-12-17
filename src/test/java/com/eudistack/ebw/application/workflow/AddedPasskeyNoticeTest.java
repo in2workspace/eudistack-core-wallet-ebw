@@ -21,6 +21,7 @@ import java.time.Duration;
 import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -53,24 +54,24 @@ class AddedPasskeyNoticeTest {
     }
 
     @Test
-    void canLink_tenantWithWalletUrl_isTrue() {
+    void linkability_tenantWithWalletUrl_isTrue() {
         when(onboardingSettings.current()).thenReturn(Mono.just(settings("https://cgcom.eudistack.net/wallet")));
 
-        StepVerifier.create(notice.canLink()).expectNext(true).verifyComplete();
+        StepVerifier.create(notice.linkability()).expectNext(java.util.Optional.of(true)).verifyComplete();
     }
 
     @Test
-    void canLink_tenantWithoutWalletUrl_isFalse() {
+    void linkability_tenantWithoutWalletUrl_isFalse() {
         when(onboardingSettings.current()).thenReturn(Mono.just(settings(null)));
 
-        StepVerifier.create(notice.canLink()).expectNext(false).verifyComplete();
+        StepVerifier.create(notice.linkability()).expectNext(java.util.Optional.of(false)).verifyComplete();
     }
 
     @Test
-    void canLink_settingsCannotBeRead_isFalseAndNeverFails() {
+    void linkability_settingsCannotBeRead_isUnknownAndNeverFails() {
         when(onboardingSettings.current()).thenReturn(Mono.error(new IllegalStateException("db down")));
 
-        StepVerifier.create(notice.canLink()).expectNext(false).verifyComplete();
+        StepVerifier.create(notice.linkability()).expectNext(java.util.Optional.empty()).verifyComplete();
     }
 
     @Test
@@ -107,5 +108,21 @@ class AddedPasskeyNoticeTest {
 
         verify(notices).passkeyAdded(user, passkey.getId(), passkey.getCreatedAt());
         verify(linkedNotice, never()).notify(any(), any());
+    }
+
+    @Test
+    void resolve_unknownAndAccountHadKeys_failsClosed() {
+        assertThatThrownBy(() -> AddedPasskeyNotice.resolve(java.util.Optional.empty(), true))
+                .isInstanceOf(com.eudistack.ebw.domain.model.exception.LinkUnavailableException.class);
+    }
+
+    @Test
+    void resolve_unknownAndFirstKey_isNoLink() {
+        assertThat(AddedPasskeyNotice.resolve(java.util.Optional.empty(), false)).isFalse();
+    }
+
+    @Test
+    void resolve_known_isThatAnswer() {
+        assertThat(AddedPasskeyNotice.resolve(java.util.Optional.of(true), true)).isTrue();
     }
 }

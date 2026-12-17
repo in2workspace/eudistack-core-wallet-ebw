@@ -33,6 +33,18 @@ public class PasskeyLock {
         return requireFullPermissions(session, Instant.now());
     }
 
+    /**
+     * Whether the passkey of the session is locked now. Not a write: the list of emails and passkeys uses it to
+     * show less to a key that was just added.
+     *
+     * @throws InvalidSessionException (signal) the passkey of the session no longer exists
+     */
+    public Mono<Boolean> isLocked(WalletSession session) {
+        return passkeyRepository.findByIdAndUserId(session.passkeyId(), session.userId())
+                .switchIfEmpty(Mono.error(new InvalidSessionException()))
+                .map(passkey -> passkey.isLockedAt(Instant.now()));
+    }
+
     Mono<Void> requireFullPermissions(WalletSession session, Instant now) {
         return passkeyRepository.findByIdAndUserId(session.passkeyId(), session.userId())
                 .switchIfEmpty(Mono.error(new InvalidSessionException()))

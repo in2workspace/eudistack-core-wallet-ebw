@@ -20,24 +20,34 @@ public class OnboardingDisavowalR2dbcRepository implements OnboardingDisavowalRe
 
     private static final String INSERT_SQL = """
             INSERT INTO onboarding_disavowal (id, token_hash, user_id, passkey_id, requested_by, registered_at,
-                                              account_created, expires_at, created_at)
+                                              account_created, expires_at, created_at, bound_email_id,
+                                              person_ref_bound)
             VALUES (:id, :tokenHash, :userId, :passkeyId, :requestedBy, :registeredAt, :accountCreated, :expiresAt,
-                    :createdAt)
+                    :createdAt, :boundEmailId, :personRefBound)
             """;
 
     private static final String CONSUME_SQL = """
             UPDATE onboarding_disavowal SET consumed_at = now()
              WHERE token_hash = :tokenHash AND consumed_at IS NULL AND expires_at > now()
             RETURNING id, token_hash, user_id, passkey_id, requested_by, registered_at, account_created, expires_at,
-                      consumed_at, created_at
+                      consumed_at, created_at, bound_email_id, person_ref_bound
             """;
 
     private static final String ASSIGN_TOKEN_SQL = """
             UPDATE onboarding_disavowal SET token_hash = :tokenHash, expires_at = :expiresAt
              WHERE passkey_id = :passkeyId AND token_hash IS NULL
             RETURNING id, token_hash, user_id, passkey_id, requested_by, registered_at, account_created, expires_at,
-                      consumed_at, created_at
+                      consumed_at, created_at, bound_email_id, person_ref_bound
             """;
+
+    private static final String FIND_BY_PASSKEY_SQL = """
+            SELECT id, token_hash, user_id, passkey_id, requested_by, registered_at, account_created, expires_at,
+                   consumed_at, created_at, bound_email_id, person_ref_bound
+              FROM onboarding_disavowal WHERE passkey_id = :passkeyId
+            """;
+
+    private static final String CLEAR_BINDING_SQL =
+            "UPDATE onboarding_disavowal SET bound_email_id = NULL, person_ref_bound = false WHERE id = :id";
 
     /** Also the rows whose email was never sent, once they could no longer be used anyway. */
     private static final String DELETE_SQL = "DELETE FROM onboarding_disavowal WHERE consumed_at IS NOT NULL"
@@ -57,7 +67,11 @@ public class OnboardingDisavowalR2dbcRepository implements OnboardingDisavowalRe
                 .bind("requestedBy", disavowal.requestedBy())
                 .bind("registeredAt", disavowal.registeredAt())
                 .bind("accountCreated", disavowal.accountCreated())
-                .bind("createdAt", disavowal.createdAt());
+                .bind("createdAt", disavowal.createdAt())
+                .bind("personRefBound", disavowal.personRefBound());
+        spec = disavowal.boundEmailId() == null
+                ? spec.bindNull("boundEmailId", UUID.class)
+                : spec.bind("boundEmailId", disavowal.boundEmailId());
         spec = disavowal.tokenHash() == null
                 ? spec.bindNull(TOKEN_HASH, String.class)
                 : spec.bind(TOKEN_HASH, disavowal.tokenHash());
@@ -89,6 +103,19 @@ public class OnboardingDisavowalR2dbcRepository implements OnboardingDisavowalRe
     }
 
     @Override
+    public Mono<OnboardingDisavowal> findByPasskeyId(UUID passkeyId) {
+        return databaseClient.sql(FIND_BY_PASSKEY_SQL)
+                .bind(PASSKEY_ID, passkeyId)
+                .map((row, metadata) -> toDisavowal(row))
+                .one();
+    }
+
+    @Override
+    public Mono<Void> clearBinding(UUID id) {
+        return databaseClient.sql(CLEAR_BINDING_SQL).bind("id", id).fetch().rowsUpdated().then();
+    }
+
+    @Override
     public Mono<Long> deleteConsumedOrExpired() {
         return databaseClient.sql(DELETE_SQL).fetch().rowsUpdated();
     }
@@ -104,6 +131,8 @@ public class OnboardingDisavowalR2dbcRepository implements OnboardingDisavowalRe
                 Boolean.TRUE.equals(row.get("account_created", Boolean.class)),
                 row.get("expires_at", Instant.class),
                 row.get("consumed_at", Instant.class),
-                row.get("created_at", Instant.class));
+                row.get("created_at", Instant.class),
+                row.get("bound_email_id", UUID.class),
+                Boolean.TRUE.equals(row.get("person_ref_bound", Boolean.class)));
     }
 }

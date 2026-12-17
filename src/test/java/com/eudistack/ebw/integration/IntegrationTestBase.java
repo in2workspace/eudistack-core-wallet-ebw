@@ -171,6 +171,7 @@ public abstract class IntegrationTestBase {
         lenient().when(emailSender.sendNewPasskeyNotice(anyString(), any(), any())).thenReturn(Mono.empty());
         lenient().when(emailSender.sendAccountCompleteNotice(anyString(), any(), any())).thenReturn(Mono.empty());
         lenient().when(emailSender.sendNewDeviceNotice(anyString(), any(), any())).thenReturn(Mono.empty());
+        lenient().when(emailSender.sendAccountEmailNotice(anyString(), any(), any())).thenReturn(Mono.empty());
     }
 
     /**

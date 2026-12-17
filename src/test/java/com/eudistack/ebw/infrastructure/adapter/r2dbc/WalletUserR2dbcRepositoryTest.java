@@ -13,6 +13,8 @@ import reactor.test.StepVerifier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -65,21 +67,22 @@ class WalletUserR2dbcRepositoryTest {
     }
 
     @Test
-    void save_newUser_insertsAnEntityMarkedNew() {
+    void save_newUser_insertsTheAccountAndItsEmailRowInOneStatement() {
         // Arrange
         var user = TestPasskeys.user("holder@example.com");
         when(springRepository.existsById(user.getId())).thenReturn(Mono.just(false));
-        when(springRepository.save(any(WalletUserEntity.class))).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+        when(springRepository.insertWithEmail(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(Mono.just(1L));
 
         // Act
         var result = repository.save(user);
 
         // Assert
-        StepVerifier.create(result).expectNextCount(1).verifyComplete();
-        var saved = ArgumentCaptor.forClass(WalletUserEntity.class);
-        verify(springRepository).save(saved.capture());
-        assertThat(saved.getValue().isNew()).isTrue();
-        assertThat(saved.getValue().getEmail()).isEqualTo("holder@example.com");
+        StepVerifier.create(result).assertNext(saved -> assertThat(saved.getId()).isEqualTo(user.getId()))
+                .verifyComplete();
+        verify(springRepository).insertWithEmail(eq(user.getId()), eq("holder@example.com"), any(), any(), any(),
+                any(), any());
+        verify(springRepository, never()).save(any(WalletUserEntity.class));
     }
 
     @Test

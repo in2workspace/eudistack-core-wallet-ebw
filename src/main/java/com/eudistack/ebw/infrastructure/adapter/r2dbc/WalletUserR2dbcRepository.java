@@ -10,6 +10,7 @@ import org.springframework.stereotype.Repository;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.time.Instant;
 import java.util.UUID;
 
 @Repository
@@ -54,13 +55,48 @@ public class WalletUserR2dbcRepository implements WalletUserRepository {
     @Override
     public Mono<WalletUser> save(WalletUser user) {
         return springRepository.existsById(user.getId())
-                .flatMap(exists -> {
-                    var entity = UserMapper.toEntity(user);
-                    if (!exists) entity.markNew();
-                    return springRepository.save(entity);
-                })
-                .map(UserMapper::toDomain)
+                .flatMap(exists -> exists
+                        ? springRepository.save(UserMapper.toEntity(user)).map(UserMapper::toDomain)
+                        : springRepository.insertWithEmail(user.getId(), user.getEmail(),
+                                        user.getWebauthnUserHandle(), user.getCreatedAt(), user.getUpdatedAt(),
+                                        user.getLocale(), UUID.randomUUID())
+                                .thenReturn(user))
                 // Unique email: a concurrent verification of the same email created it first.
                 .onErrorMap(DataIntegrityViolationException.class, e -> new DuplicateAccountException());
+    }
+
+    @Override
+    public Mono<WalletUser> findByPersonRef(String personRef) {
+        return springRepository.findByPersonRef(personRef).map(UserMapper::toDomain);
+    }
+
+    @Override
+    public Mono<Void> lockPersonRef(String personRef) {
+        return springRepository.lockPersonRef(personRef).then();
+    }
+
+    @Override
+    public Mono<Boolean> bindPersonRef(UUID id, String personRef) {
+        return springRepository.bindPersonRef(id, personRef).map(rows -> rows > 0);
+    }
+
+    @Override
+    public Mono<Void> clearPersonRef(UUID id) {
+        return springRepository.clearPersonRef(id).then();
+    }
+
+    @Override
+    public Mono<Boolean> hasPasskeyHistory(UUID id) {
+        return springRepository.hasPasskeyHistory(id);
+    }
+
+    @Override
+    public Mono<Void> recordFirstPasskey(UUID id, Instant at) {
+        return springRepository.recordFirstPasskey(id, at).then();
+    }
+
+    @Override
+    public Mono<Boolean> changeNoticesEmail(UUID id, String email) {
+        return springRepository.changeNoticesEmail(id, email).map(rows -> rows > 0);
     }
 }

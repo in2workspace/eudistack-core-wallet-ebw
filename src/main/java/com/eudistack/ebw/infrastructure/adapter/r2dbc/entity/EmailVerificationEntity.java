@@ -19,6 +19,7 @@ public class EmailVerificationEntity implements Persistable<UUID> {
     private Instant expiresAt;
     private boolean used;
     private Instant createdAt;
+    private String purpose;
 
     @Transient
     private boolean isNew = false;
@@ -54,5 +55,7 @@ public class EmailVerificationEntity implements Persistable<UUID> {
     public boolean isUsed() { return used; }
     public void setUsed(boolean used) { this.used = used; }
     public Instant getCreatedAt() { return createdAt; }
+    public String getPurpose() { return purpose; }
+    public void setPurpose(String purpose) { this.purpose = purpose; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
 }

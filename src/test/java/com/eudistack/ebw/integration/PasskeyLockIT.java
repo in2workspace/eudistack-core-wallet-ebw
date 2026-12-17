@@ -492,8 +492,13 @@ class PasskeyLockIT extends IntegrationTestBase {
         var old = asAdded.stream().filter(p -> keys.old().passkeyId().equals(p.get("id"))).findFirst().orElseThrow();
         assertThat(added).containsEntry("current", true).containsEntry("deviceNames", List.of("New phone"));
         assertThat(Instant.parse((String) added.get("fullPermissionsAt"))).isAfter(Instant.now().plusSeconds(6 * 24 * 3600));
-        assertThat(old).containsEntry("current", false).containsEntry("deviceNames", List.of("Old Mac"));
+        // The locked key learns nothing about the devices of the other keys
+        assertThat(old).containsEntry("current", false).containsEntry("deviceNames", List.of());
         assertThat(old.get("fullPermissionsAt")).isNull();
+        // The older key, with full permissions, sees every device name
+        var asOld = withUrl.listPasskeys(keys.old().accessToken());
+        assertThat(asOld).anySatisfy(passkey -> assertThat(passkey)
+                .containsEntry("deviceNames", List.of("Old Mac")));
     }
 
     @Test

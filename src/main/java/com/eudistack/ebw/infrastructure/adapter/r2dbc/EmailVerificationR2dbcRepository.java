@@ -1,6 +1,7 @@
 package com.eudistack.ebw.infrastructure.adapter.r2dbc;
 
 import com.eudistack.ebw.domain.model.EmailVerification;
+import com.eudistack.ebw.domain.model.OtpPurpose;
 import com.eudistack.ebw.domain.repository.EmailVerificationRepository;
 import com.eudistack.ebw.infrastructure.adapter.r2dbc.mapper.VerificationMapper;
 import com.eudistack.ebw.infrastructure.adapter.r2dbc.spring.SpringEmailVerificationRepository;
@@ -16,8 +17,8 @@ import java.util.UUID;
 public class EmailVerificationR2dbcRepository implements EmailVerificationRepository {
 
     private static final String FIND_REPLACED_SQL = """
-            SELECT id, user_email, code_hash, attempts, expires_at, used, created_at FROM email_verification
-             WHERE user_email = :email AND replaced_at IS NOT NULL AND created_at >= :since
+            SELECT id, user_email, code_hash, attempts, expires_at, used, created_at, purpose FROM email_verification
+             WHERE user_email = :email AND purpose = :purpose AND replaced_at IS NOT NULL AND created_at >= :since
              ORDER BY created_at DESC LIMIT 5
             """;
 
@@ -40,8 +41,9 @@ public class EmailVerificationR2dbcRepository implements EmailVerificationReposi
     }
 
     @Override
-    public Mono<EmailVerification> findLatestUnusedByEmail(String email) {
-        return springRepository.findFirstByUserEmailAndUsedFalseOrderByCreatedAtDesc(email).map(VerificationMapper::toDomain);
+    public Mono<EmailVerification> findLatestUnusedByEmail(String email, OtpPurpose purpose) {
+        return springRepository.findFirstByUserEmailAndPurposeAndUsedFalseOrderByCreatedAtDesc(email, purpose.code())
+                .map(VerificationMapper::toDomain);
     }
 
     @Override
@@ -56,20 +58,21 @@ public class EmailVerificationR2dbcRepository implements EmailVerificationReposi
     }
 
     @Override
-    public Mono<Void> invalidateByEmail(String email) {
-        return springRepository.invalidateByEmail(email);
+    public Mono<Void> invalidateByEmail(String email, OtpPurpose purpose) {
+        return springRepository.invalidateByEmail(email, purpose.code());
     }
 
     @Override
-    public Flux<EmailVerification> findReplacedSince(String email, Instant since) {
+    public Flux<EmailVerification> findReplacedSince(String email, OtpPurpose purpose, Instant since) {
         return databaseClient.sql(FIND_REPLACED_SQL)
                 .bind("email", email)
+                .bind("purpose", purpose.code())
                 .bind("since", since)
                 .map((row, metadata) -> new EmailVerification(
                         row.get("id", UUID.class), row.get("user_email", String.class),
                         row.get("code_hash", String.class), row.get("attempts", Integer.class),
                         row.get("expires_at", Instant.class), Boolean.TRUE.equals(row.get("used", Boolean.class)),
-                        row.get("created_at", Instant.class)))
+                        row.get("created_at", Instant.class), purpose))
                 .all();
     }
 

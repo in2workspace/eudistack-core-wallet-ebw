@@ -7,6 +7,8 @@ import com.eudistack.ebw.domain.model.exception.InvalidSessionException;
 import com.eudistack.ebw.domain.model.exception.LastPasskeyException;
 import com.eudistack.ebw.domain.model.exception.PasskeyLockedException;
 import com.eudistack.ebw.domain.model.exception.PasskeyNotFoundException;
+import com.eudistack.ebw.domain.model.OnboardingDisavowal;
+import com.eudistack.ebw.domain.repository.OnboardingDisavowalRepository;
 import com.eudistack.ebw.domain.repository.RefreshTokenRepository;
 import com.eudistack.ebw.domain.repository.UserPasskeyRepository;
 import com.eudistack.ebw.domain.repository.WalletUserRepository;
@@ -47,6 +49,8 @@ class DeletePasskeyWorkflowTest {
     @Mock private PasskeyLock passkeyLock;
     @Mock private AuditService auditService;
     @Mock private TransactionRunner transactionRunner;
+    @Mock private OnboardingDisavowalRepository disavowalRepository;
+    @Mock private BindingUndo bindingUndo;
 
     private DeletePasskeyWorkflow workflow;
     private WalletUser user;
@@ -57,7 +61,7 @@ class DeletePasskeyWorkflowTest {
     @BeforeEach
     void setUp() {
         workflow = new DeletePasskeyWorkflow(passkeyRepository, userRepository, refreshTokenRepository,
-                instanceRevoker, passkeyLock, auditService, transactionRunner);
+                instanceRevoker, passkeyLock, auditService, transactionRunner, disavowalRepository, bindingUndo);
         user = TestPasskeys.user("holder@example.com");
         sessionPasskey = TestPasskeys.create(user.getId(), "cred-1", "Old", null);
         other = TestPasskeys.create(user.getId(), "cred-2", "Other", null);
@@ -72,6 +76,7 @@ class DeletePasskeyWorkflowTest {
         lenient().when(instanceRevoker.revokeRegisteredWith(any(), any(), any())).thenReturn(Flux.empty());
         lenient().when(refreshTokenRepository.revokeByPasskeyId(any())).thenReturn(Flux.empty());
         lenient().when(passkeyRepository.deleteById(any())).thenReturn(Mono.empty());
+        lenient().when(disavowalRepository.findByPasskeyId(any())).thenReturn(Mono.empty());
         lenient().when(auditService.record(any(), any(), any(), any(), any())).thenReturn(Mono.empty());
     }
 
@@ -167,5 +172,40 @@ class DeletePasskeyWorkflowTest {
 
         // Act + Assert
         StepVerifier.create(workflow.delete(session, other.getId())).expectError(InvalidSessionException.class).verify();
+    }
+
+    @Test
+    void delete_passkeyThatBoundAnEmailAndThePerson_undoesThemBeforeDeletingAndForgetsThem() {
+        // Arrange
+        var emailId = UUID.randomUUID();
+        var row = OnboardingDisavowal.pending(user.getId(), other.getId(), "portal.example.org",
+                java.time.Instant.now(), false, emailId, true);
+        when(disavowalRepository.findByPasskeyId(other.getId())).thenReturn(Mono.just(row));
+        when(bindingUndo.undo(user.getId(), emailId, true)).thenReturn(Mono.just(true));
+        when(disavowalRepository.clearBinding(row.id())).thenReturn(Mono.empty());
+
+        // Act
+        StepVerifier.create(workflow.delete(session, other.getId())).expectNextCount(1).verifyComplete();
+
+        // Assert
+        var order = inOrder(bindingUndo, disavowalRepository);
+        order.verify(bindingUndo).undo(user.getId(), emailId, true);
+        order.verify(disavowalRepository).clearBinding(row.id());
+        verify(passkeyRepository).deleteById(other.getId());
+    }
+
+    @Test
+    void delete_passkeyThatBoundNothing_undoesNothing() {
+        // Arrange
+        var row = OnboardingDisavowal.pending(user.getId(), other.getId(), "portal.example.org",
+                java.time.Instant.now(), false);
+        when(disavowalRepository.findByPasskeyId(other.getId())).thenReturn(Mono.just(row));
+
+        // Act
+        StepVerifier.create(workflow.delete(session, other.getId())).expectNextCount(1).verifyComplete();
+
+        // Assert
+        verify(bindingUndo, never()).undo(any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+        verify(disavowalRepository, never()).clearBinding(any());
     }
 }

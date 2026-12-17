@@ -54,6 +54,7 @@ class NotifyOnboardingAccountCreatedWorkflowTest {
     @Mock private SecureRandomGenerator randomGenerator;
     @Mock private AuditService auditService;
     @Mock private EmailLocales emailLocales;
+    @Mock private com.eudistack.ebw.domain.repository.AccountEmailRepository accountEmailRepository;
 
     private NotifyOnboardingAccountCreatedWorkflow workflow;
     private WalletUser account;
@@ -64,7 +65,9 @@ class NotifyOnboardingAccountCreatedWorkflowTest {
     @BeforeEach
     void setUp() {
         workflow = new NotifyOnboardingAccountCreatedWorkflow(disavowalRepository, userRepository, passkeyRepository,
-                onboardingSettings, emailSender, hashProvider, randomGenerator, auditService, emailLocales);
+                onboardingSettings, emailSender, hashProvider, randomGenerator, auditService, emailLocales,
+                accountEmailRepository);
+        lenient().when(accountEmailRepository.findByUserId(any())).thenReturn(reactor.core.publisher.Flux.empty());
         lenient().when(emailLocales.ofHolder(any())).thenReturn(Mono.just(java.util.Locale.of("ca")));
         account = WalletUser.create("ana@cgcom.es", new byte[WalletUser.USER_HANDLE_LENGTH]);
         passkeyId = UUID.randomUUID();
@@ -112,6 +115,24 @@ class NotifyOnboardingAccountCreatedWorkflowTest {
         verify(emailSender).sendAccountCreatedNotice(anyString(), any(), eq(java.util.Locale.of("ca")));
         verify(auditService).record("onboarding_disavowal", withToken.id(), AuthAuditEvents.ONBOARDING_NOTICE_SENT,
                 account.getId(), Map.of());
+    }
+
+    @Test
+    void notify_accountWithSeveralEmails_emailsTheSameLinkToEachAddressEvenIfOneFails() {
+        // Arrange
+        when(accountEmailRepository.findByUserId(account.getId())).thenReturn(reactor.core.publisher.Flux.just(
+                com.eudistack.ebw.domain.model.AccountEmail.create(account.getId(), "ana@cgcom.es"),
+                com.eudistack.ebw.domain.model.AccountEmail.create(account.getId(), "ANA2@cgcom.es")));
+        when(emailSender.sendAccountCreatedNotice(eq("ana@cgcom.es"), any(), any()))
+                .thenReturn(Mono.error(new IllegalStateException("smtp down")));
+
+        // Act
+        StepVerifier.create(workflow.notify(passkeyId, "iPhone · Safari")).expectNext(true).verifyComplete();
+
+        // Assert
+        var notice = ArgumentCaptor.forClass(AccountCreatedNotice.class);
+        verify(emailSender).sendAccountCreatedNotice(eq("ANA2@cgcom.es"), notice.capture(), any());
+        assertThat(notice.getValue().disavowalUrl()).endsWith("/not-me#" + expectedToken);
     }
 
     @Test

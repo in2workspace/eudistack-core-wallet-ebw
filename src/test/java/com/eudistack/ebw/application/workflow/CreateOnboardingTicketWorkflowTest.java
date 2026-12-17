@@ -46,13 +46,14 @@ class CreateOnboardingTicketWorkflowTest {
     @Mock private HashProvider hashProvider;
     @Mock private SecureRandomGenerator randomGenerator;
     @Mock private AuditService auditService;
+    @Mock private EmailOwnership emailOwnership;
 
     private CreateOnboardingTicketWorkflow workflow;
 
     @BeforeEach
     void setUp() {
         workflow = new CreateOnboardingTicketWorkflow(onboardingSettings, preregistrationRepository,
-                hashProvider, randomGenerator, auditService);
+                hashProvider, randomGenerator, auditService, emailOwnership);
         lenient().when(onboardingSettings.current()).thenReturn(Mono.just(settings(true)));
         lenient().when(onboardingSettings.walletUrl()).thenReturn(Mono.just("https://sandbox.stg.eudistack.net/wallet"));
         lenient().when(randomGenerator.generateBytes(16)).thenReturn(new byte[16]);

@@ -56,6 +56,7 @@ class RedeemOnboardingTicketWorkflowTest {
     @Mock private HashProvider hashProvider;
     @Mock private SecureRandomGenerator randomGenerator;
     @Mock private AuditService auditService;
+    @Mock private ExistingAccountRegistrationPolicy existingAccountPolicy;
 
     private RedeemOnboardingTicketWorkflow workflow;
     private OnboardingPreregistration preregistration;
@@ -65,7 +66,8 @@ class RedeemOnboardingTicketWorkflowTest {
     @BeforeEach
     void setUp() {
         workflow = new RedeemOnboardingTicketWorkflow(preregistrationRepository, userRepository, passkeyRepository,
-                ticketService, onboardingSettings, hashProvider, randomGenerator, auditService);
+                ticketService, onboardingSettings, hashProvider, randomGenerator, auditService, existingAccountPolicy);
+        lenient().when(existingAccountPolicy.isEffective()).thenReturn(Mono.just(false));
         preregistration = OnboardingPreregistration.create(HASH, EMAIL, OFFER, "portal-machine.example.org",
                 Duration.ofMinutes(5));
         account = WalletUser.create(EMAIL, new byte[WalletUser.USER_HANDLE_LENGTH]);

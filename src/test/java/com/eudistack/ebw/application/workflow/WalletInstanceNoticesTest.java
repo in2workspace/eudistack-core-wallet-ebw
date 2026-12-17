@@ -42,6 +42,7 @@ class WalletInstanceNoticesTest {
     @Mock private WalletLinks walletLinks;
     @Mock private AuditService auditService;
     @Mock private NotifyOnboardingAccountCreatedWorkflow onboardingNotice;
+    @Mock private com.eudistack.ebw.domain.repository.AccountEmailRepository accountEmailRepository;
 
     private WalletInstanceNotices notices;
     private WalletUser user;
@@ -49,7 +50,9 @@ class WalletInstanceNoticesTest {
 
     @BeforeEach
     void setUp() {
-        notices = new WalletInstanceNotices(emailSender, emailLocales, walletLinks, auditService, onboardingNotice);
+        notices = new WalletInstanceNotices(emailSender, emailLocales, walletLinks, auditService, onboardingNotice,
+                accountEmailRepository);
+        lenient().when(accountEmailRepository.findByUserId(any())).thenReturn(reactor.core.publisher.Flux.empty());
         user = WalletUser.create("ana@example.com", new byte[WalletUser.USER_HANDLE_LENGTH]);
         instance = WalletInstance.register(user.getId(), "Windows · Edge", WalletInstance.DeviceType.DESKTOP,
                 UUID.randomUUID());
@@ -171,6 +174,52 @@ class WalletInstanceNoticesTest {
     @Test
     void passkeyAdded_emailFails_tracesTheFailure() {
         var passkeyId = UUID.randomUUID();
+        when(emailSender.sendNewPasskeyNotice(anyString(), any(), any()))
+                .thenReturn(Mono.error(new IllegalStateException("smtp down")));
+
+        StepVerifier.create(notices.passkeyAdded(user, passkeyId, Instant.now())).verifyComplete();
+
+        verify(auditService).record("passkey", passkeyId, AuthAuditEvents.NEW_PASSKEY_NOTICE_FAILED, user.getId(),
+                Map.of());
+    }
+
+    @Test
+    void passkeyAdded_accountWithSeveralEmails_sendsOneEmailToEachAddressOnce() {
+        var passkeyId = UUID.randomUUID();
+        when(accountEmailRepository.findByUserId(user.getId())).thenReturn(reactor.core.publisher.Flux.just(
+                com.eudistack.ebw.domain.model.AccountEmail.create(user.getId(), "ana@example.com"),
+                com.eudistack.ebw.domain.model.AccountEmail.create(user.getId(), "Second@Example.com"),
+                com.eudistack.ebw.domain.model.AccountEmail.create(user.getId(), "SECOND@example.com")));
+
+        StepVerifier.create(notices.passkeyAdded(user, passkeyId, Instant.now())).verifyComplete();
+
+        verify(emailSender).sendNewPasskeyNotice(eq("ana@example.com"), any(), eq(CA));
+        verify(emailSender).sendNewPasskeyNotice(eq("Second@Example.com"), any(), eq(CA));
+        verify(emailSender, org.mockito.Mockito.times(2)).sendNewPasskeyNotice(anyString(), any(), any());
+        verify(auditService).record("passkey", passkeyId, AuthAuditEvents.NEW_PASSKEY_NOTICE_SENT, user.getId(),
+                Map.of());
+    }
+
+    @Test
+    void passkeyAdded_oneAddressFails_theOthersStillGetItAndItIsTracedAsSent() {
+        var passkeyId = UUID.randomUUID();
+        when(accountEmailRepository.findByUserId(user.getId())).thenReturn(reactor.core.publisher.Flux.just(
+                com.eudistack.ebw.domain.model.AccountEmail.create(user.getId(), "other@example.com")));
+        when(emailSender.sendNewPasskeyNotice(eq("ana@example.com"), any(), any()))
+                .thenReturn(Mono.error(new IllegalStateException("smtp down")));
+
+        StepVerifier.create(notices.passkeyAdded(user, passkeyId, Instant.now())).verifyComplete();
+
+        verify(emailSender).sendNewPasskeyNotice(eq("other@example.com"), any(), eq(CA));
+        verify(auditService).record("passkey", passkeyId, AuthAuditEvents.NEW_PASSKEY_NOTICE_SENT, user.getId(),
+                Map.of());
+    }
+
+    @Test
+    void passkeyAdded_noAddressGetsIt_tracesTheFailure() {
+        var passkeyId = UUID.randomUUID();
+        when(accountEmailRepository.findByUserId(user.getId())).thenReturn(reactor.core.publisher.Flux.just(
+                com.eudistack.ebw.domain.model.AccountEmail.create(user.getId(), "other@example.com")));
         when(emailSender.sendNewPasskeyNotice(anyString(), any(), any()))
                 .thenReturn(Mono.error(new IllegalStateException("smtp down")));
 

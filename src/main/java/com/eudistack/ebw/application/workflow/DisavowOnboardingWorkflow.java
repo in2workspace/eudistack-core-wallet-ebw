@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -25,6 +26,10 @@ import java.util.Map;
  * removes the passkey registered with the ticket and leaves the trace. Then warns the tenant's
  * security contact; if that fails the disavowal still stands and {@code ONBOARDING_ALERT_FAILED}
  * is traced. The account stays without that passkey: the holder recovers access with the email.
+ *
+ * <p>If the same ticket bound an email or the person reference to an account that already existed (the row keeps
+ * what it bound), the disavowal undoes exactly that: the email is removed, unless it is the notices email of the
+ * account (the account never loses it), and the person reference is cleared.
  *
  * <p>In the same transaction, before the passkey is deleted, every Wallet Instance registered with it is revoked
  * as {@code DISAVOWAL} (EUD-15 FR-19). The alert goes in the tenant's {@code ebw.default_locale} (EUD-8 FR-38).
@@ -47,6 +52,7 @@ public class DisavowOnboardingWorkflow {
     private final AuditService auditService;
     private final WalletInstanceRevoker walletInstanceRevoker;
     private final EmailLocales emailLocales;
+    private final BindingUndo bindingUndo;
 
     @SuppressWarnings("java:S107")
     public DisavowOnboardingWorkflow(OnboardingDisavowalRepository disavowalRepository,
@@ -55,7 +61,8 @@ public class DisavowOnboardingWorkflow {
                                      OnboardingSettingsService onboardingSettings, EmailSender emailSender,
                                      HashProvider hashProvider, TransactionRunner transactionRunner,
                                      AuditService auditService, WalletInstanceRevoker walletInstanceRevoker,
-                                     EmailLocales emailLocales) {
+                                     EmailLocales emailLocales, BindingUndo bindingUndo) {
+        this.bindingUndo = bindingUndo;
         this.walletInstanceRevoker = walletInstanceRevoker;
         this.emailLocales = emailLocales;
         this.disavowalRepository = disavowalRepository;
@@ -87,12 +94,29 @@ public class DisavowOnboardingWorkflow {
         var revokeDevices = disavowal.passkeyId() == null
                 ? Mono.<Void>empty()
                 : walletInstanceRevoker.revokeRegisteredWith(disavowal.passkeyId(), disavowal.userId()).then();
-        return revokeDevices
+        // The account row first, like DeletePasskeyWorkflow: the removal and a registration at once never interleave.
+        return userRepository.lockById(disavowal.userId())
+                .then(revokeDevices)
                 .then(refreshTokenRepository.revokeByUserId(disavowal.userId()))
                 .then(removePasskey)
-                .flatMap(removed -> auditService.record(ENTITY_DISAVOWAL, disavowal.id(),
-                        AuthAuditEvents.ONBOARDING_DISAVOWED, disavowal.userId(),
-                        Map.of("requested_by", disavowal.requestedBy(), "passkey_removed", removed)));
+                .flatMap(removed -> bindingUndo.undo(disavowal.userId(), disavowal.boundEmailId(),
+                                disavowal.personRefBound())
+                        .flatMap(emailRemoved -> auditService.record(ENTITY_DISAVOWAL, disavowal.id(),
+                                AuthAuditEvents.ONBOARDING_DISAVOWED, disavowal.userId(),
+                                auditOf(disavowal, removed, emailRemoved))));
+    }
+
+    /** The binding is in the trace only if the ticket bound something: the trace of the other cases is unchanged. */
+    private static Map<String, Object> auditOf(OnboardingDisavowal disavowal, boolean passkeyRemoved,
+                                               boolean emailRemoved) {
+        var metadata = new HashMap<String, Object>();
+        metadata.put("requested_by", disavowal.requestedBy());
+        metadata.put("passkey_removed", passkeyRemoved);
+        if (disavowal.boundEmailId() != null || disavowal.personRefBound()) {
+            metadata.put("email_removed", emailRemoved);
+            metadata.put("person_ref_cleared", disavowal.personRefBound());
+        }
+        return metadata;
     }
 
     /** After the transaction: a failed alert never undoes the disavowal. */

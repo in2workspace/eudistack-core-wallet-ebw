@@ -4,15 +4,19 @@ import com.eudistack.ebw.domain.model.AccountCompleteNotice;
 import com.eudistack.ebw.domain.model.NewDeviceNotice;
 import com.eudistack.ebw.domain.model.NewPasskeyNotice;
 import com.eudistack.ebw.domain.model.WalletInstance;
+import com.eudistack.ebw.domain.model.AccountEmail;
 import com.eudistack.ebw.domain.model.WalletUser;
+import com.eudistack.ebw.domain.repository.AccountEmailRepository;
 import com.eudistack.ebw.domain.service.AuditService;
 import com.eudistack.ebw.domain.spi.EmailSender;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -38,14 +42,17 @@ public class WalletInstanceNotices {
     private final WalletLinks walletLinks;
     private final AuditService auditService;
     private final NotifyOnboardingAccountCreatedWorkflow onboardingNotice;
+    private final AccountEmailRepository accountEmailRepository;
 
     public WalletInstanceNotices(EmailSender emailSender, EmailLocales emailLocales, WalletLinks walletLinks,
-                                 AuditService auditService, NotifyOnboardingAccountCreatedWorkflow onboardingNotice) {
+                                 AuditService auditService, NotifyOnboardingAccountCreatedWorkflow onboardingNotice,
+                                 AccountEmailRepository accountEmailRepository) {
         this.emailSender = emailSender;
         this.emailLocales = emailLocales;
         this.walletLinks = walletLinks;
         this.auditService = auditService;
         this.onboardingNotice = onboardingNotice;
+        this.accountEmailRepository = accountEmailRepository;
     }
 
     /**
@@ -76,10 +83,21 @@ public class WalletInstanceNotices {
      * it binds to a device or ends.
      */
     public Mono<Void> passkeyAdded(WalletUser user, UUID passkeyId, Instant addedAt) {
-        return walletLinks.devices().map(Optional::of).defaultIfEmpty(Optional.empty())
-                .flatMap(devicesUrl -> emailLocales.ofHolder(user)
-                        .flatMap(locale -> emailSender.sendNewPasskeyNotice(user.getEmail(),
-                                new NewPasskeyNotice(addedAt, devicesUrl.orElse(null)), locale)))
+        return Mono.zip(walletLinks.devices().map(Optional::of).defaultIfEmpty(Optional.empty()),
+                        emailLocales.ofHolder(user), addressesOf(user))
+                .flatMap(tuple -> Flux.fromIterable(tuple.getT3())
+                        .concatMap(to -> emailSender.sendNewPasskeyNotice(to,
+                                        new NewPasskeyNotice(addedAt, tuple.getT1().orElse(null)), tuple.getT2())
+                                .thenReturn(true)
+                                .onErrorResume(e -> {
+                                    // Class only: a mail error may echo the address.
+                                    log.warn("New passkey notice not sent to an address: {}",
+                                            e.getClass().getSimpleName());
+                                    return Mono.just(false);
+                                }))
+                        .reduce(false, Boolean::logicalOr)
+                        .flatMap(anySent -> anySent ? Mono.<Void>empty()
+                                : Mono.<Void>error(new IllegalStateException("No address got the notice"))))
                 .timeout(NOTICE_TIMEOUT)
                 .then(auditService.record(AuthAuditEvents.ENTITY_PASSKEY, passkeyId,
                         AuthAuditEvents.NEW_PASSKEY_NOTICE_SENT, user.getId(), Map.of()))
@@ -90,6 +108,12 @@ public class WalletInstanceNotices {
                                     AuthAuditEvents.NEW_PASSKEY_NOTICE_FAILED, user.getId(), Map.of())
                             .onErrorResume(auditError -> Mono.empty());
                 });
+    }
+
+    private Mono<List<String>> addressesOf(WalletUser user) {
+        return accountEmailRepository.findByUserId(user.getId()).map(AccountEmail::email).collectList()
+                .onErrorReturn(List.of())
+                .map(emails -> AccountAddresses.of(user.getEmail(), emails));
     }
 
     private Mono<Void> sendDeviceEmail(Registration registration) {

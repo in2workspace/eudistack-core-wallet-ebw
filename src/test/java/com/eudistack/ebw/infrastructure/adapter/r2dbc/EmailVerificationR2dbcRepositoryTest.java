@@ -1,6 +1,7 @@
 package com.eudistack.ebw.infrastructure.adapter.r2dbc;
 
 import com.eudistack.ebw.domain.model.EmailVerification;
+import com.eudistack.ebw.domain.model.OtpPurpose;
 import com.eudistack.ebw.infrastructure.adapter.r2dbc.entity.EmailVerificationEntity;
 import com.eudistack.ebw.infrastructure.adapter.r2dbc.spring.SpringEmailVerificationRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,11 +43,11 @@ class EmailVerificationR2dbcRepositoryTest {
         var expiresAt = Instant.now().minusSeconds(60);
         var createdAt = Instant.now().minusSeconds(660);
         var entity = new EmailVerificationEntity(id, email, "bcrypt-hash", 2, expiresAt, false, createdAt);
-        when(springRepository.findFirstByUserEmailAndUsedFalseOrderByCreatedAtDesc(email))
+        when(springRepository.findFirstByUserEmailAndPurposeAndUsedFalseOrderByCreatedAtDesc(email, "sign_in"))
                 .thenReturn(Mono.just(entity));
 
         // Act & Assert
-        StepVerifier.create(repository.findLatestUnusedByEmail(email))
+        StepVerifier.create(repository.findLatestUnusedByEmail(email, OtpPurpose.SIGN_IN))
                 .assertNext(verification -> {
                     assertThat(verification.getId()).isEqualTo(id);
                     assertThat(verification.getUserEmail()).isEqualTo(email);
@@ -64,11 +65,11 @@ class EmailVerificationR2dbcRepositoryTest {
     void findLatestUnusedByEmail_noRow_completesEmpty() {
         // Arrange
         var email = "user@example.com";
-        when(springRepository.findFirstByUserEmailAndUsedFalseOrderByCreatedAtDesc(email))
+        when(springRepository.findFirstByUserEmailAndPurposeAndUsedFalseOrderByCreatedAtDesc(email, "sign_in"))
                 .thenReturn(Mono.empty());
 
         // Act & Assert
-        StepVerifier.create(repository.findLatestUnusedByEmail(email))
+        StepVerifier.create(repository.findLatestUnusedByEmail(email, OtpPurpose.SIGN_IN))
                 .verifyComplete();
     }
 
@@ -114,13 +115,13 @@ class EmailVerificationR2dbcRepositoryTest {
     @Test
     void invalidateByEmail_delegatesToSpringData() {
         // Arrange
-        when(springRepository.invalidateByEmail("user@example.com")).thenReturn(Mono.empty());
+        when(springRepository.invalidateByEmail("user@example.com", "sign_in")).thenReturn(Mono.empty());
 
         // Act
-        var result = repository.invalidateByEmail("user@example.com");
+        var result = repository.invalidateByEmail("user@example.com", OtpPurpose.SIGN_IN);
 
         // Assert
         StepVerifier.create(result).verifyComplete();
-        verify(springRepository).invalidateByEmail("user@example.com");
+        verify(springRepository).invalidateByEmail("user@example.com", "sign_in");
     }
 }

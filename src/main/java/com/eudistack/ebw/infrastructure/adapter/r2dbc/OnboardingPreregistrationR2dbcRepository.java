@@ -19,12 +19,12 @@ import java.util.UUID;
 public class OnboardingPreregistrationR2dbcRepository implements OnboardingPreregistrationRepository {
 
     private static final String COLUMNS = "id, token_hash, email, credential_offer, requested_by, "
-            + "webauthn_user_handle, expires_at, redeemed_at, created_at";
+            + "webauthn_user_handle, expires_at, redeemed_at, created_at, person_ref";
 
     private static final String INSERT_SQL = """
             INSERT INTO onboarding_preregistration (id, token_hash, email, credential_offer, requested_by,
-                                                    expires_at, created_at)
-            VALUES (:id, :tokenHash, :email, :credentialOffer, :requestedBy, :expiresAt, :createdAt)
+                                                    expires_at, created_at, person_ref)
+            VALUES (:id, :tokenHash, :email, :credentialOffer, :requestedBy, :expiresAt, :createdAt, :personRef)
             """;
 
     private static final String REDEEM_SQL = "UPDATE onboarding_preregistration SET redeemed_at = now()"
@@ -76,6 +76,9 @@ public class OnboardingPreregistrationR2dbcRepository implements OnboardingPrere
         spec = preregistration.credentialOffer() == null
                 ? spec.bindNull("credentialOffer", String.class)
                 : spec.bind("credentialOffer", preregistration.credentialOffer());
+        spec = preregistration.personRef() == null
+                ? spec.bindNull("personRef", String.class)
+                : spec.bind("personRef", preregistration.personRef());
         return spec.fetch().rowsUpdated().thenReturn(preregistration);
     }
 
@@ -166,6 +169,7 @@ public class OnboardingPreregistrationR2dbcRepository implements OnboardingPrere
                 row.get("webauthn_user_handle", byte[].class),
                 row.get("expires_at", Instant.class),
                 row.get("redeemed_at", Instant.class),
-                row.get("created_at", Instant.class));
+                row.get("created_at", Instant.class),
+                row.get("person_ref", String.class));
     }
 }

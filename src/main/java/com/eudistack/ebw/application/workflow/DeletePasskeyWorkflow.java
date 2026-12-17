@@ -5,6 +5,7 @@ import com.eudistack.ebw.domain.model.exception.InvalidSessionException;
 import com.eudistack.ebw.domain.model.exception.LastPasskeyException;
 import com.eudistack.ebw.domain.model.exception.PasskeyNotFoundException;
 import com.eudistack.ebw.domain.repository.RefreshTokenRepository;
+import com.eudistack.ebw.domain.repository.OnboardingDisavowalRepository;
 import com.eudistack.ebw.domain.repository.UserPasskeyRepository;
 import com.eudistack.ebw.domain.repository.WalletUserRepository;
 import com.eudistack.ebw.domain.service.AuditService;
@@ -27,6 +28,9 @@ import java.util.UUID;
  * of another account is not found. The last passkey is never removed. A locked passkey ({@link PasskeyLock}) can
  * only remove itself.
  *
+ * <p>If a ticket registered the passkey and bound an email or the person reference to the account, that goes with
+ * the passkey ({@link BindingUndo}); the notices email never does.
+ *
  * <p>What hangs from the passkey stays consistent: its sessions go with it, the attestations obtained with it and
  * its PRF salts lose their passkey (hidden with passkey custody and purged once expired, see
  * {@link PurgeOrphanCredentialsWorkflow}), and its "it was not me" row stays without passkey.
@@ -41,12 +45,15 @@ public class DeletePasskeyWorkflow {
     private final PasskeyLock passkeyLock;
     private final AuditService auditService;
     private final TransactionRunner transactionRunner;
+    private final OnboardingDisavowalRepository disavowalRepository;
+    private final BindingUndo bindingUndo;
 
     @SuppressWarnings("java:S107")
     public DeletePasskeyWorkflow(UserPasskeyRepository passkeyRepository, WalletUserRepository userRepository,
                                  RefreshTokenRepository refreshTokenRepository, WalletInstanceRevoker instanceRevoker,
                                  PasskeyLock passkeyLock, AuditService auditService,
-                                 TransactionRunner transactionRunner) {
+                                 TransactionRunner transactionRunner,
+                                 OnboardingDisavowalRepository disavowalRepository, BindingUndo bindingUndo) {
         this.passkeyRepository = passkeyRepository;
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
@@ -54,6 +61,8 @@ public class DeletePasskeyWorkflow {
         this.passkeyLock = passkeyLock;
         this.auditService = auditService;
         this.transactionRunner = transactionRunner;
+        this.disavowalRepository = disavowalRepository;
+        this.bindingUndo = bindingUndo;
     }
 
     /**
@@ -87,11 +96,23 @@ public class DeletePasskeyWorkflow {
         return instanceRevoker.revokeRegisteredWith(passkeyId, session.userId(), RevokedBy.HOLDER).collectList()
                 .flatMap(deviceSessions -> refreshTokenRepository.revokeByPasskeyId(passkeyId).collectList()
                         .map(passkeySessions -> distinct(deviceSessions, passkeySessions)))
-                .flatMap(sessions -> passkeyRepository.deleteById(passkeyId)
+                .flatMap(sessions -> undoBinding(passkeyId, session.userId())
+                        .then(passkeyRepository.deleteById(passkeyId))
                         .then(auditService.record(AuthAuditEvents.ENTITY_PASSKEY, passkeyId,
                                 AuthAuditEvents.PASSKEY_DELETED, session.userId(),
                                 Map.of("current", Objects.equals(passkeyId, session.passkeyId()))))
                         .thenReturn(sessions));
+    }
+
+    /**
+     * What the ticket that registered the passkey bound (an email, the person reference) goes with it, as it does
+     * with "it was not me". The row forgets it, so it is never undone twice.
+     */
+    private Mono<Void> undoBinding(UUID passkeyId, UUID userId) {
+        return disavowalRepository.findByPasskeyId(passkeyId)
+                .filter(row -> row.boundEmailId() != null || row.personRefBound())
+                .flatMap(row -> bindingUndo.undo(userId, row.boundEmailId(), row.personRefBound())
+                        .then(disavowalRepository.clearBinding(row.id())));
     }
 
     private static List<UUID> distinct(List<UUID> first, List<UUID> second) {

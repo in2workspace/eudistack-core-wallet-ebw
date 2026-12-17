@@ -13,6 +13,7 @@ import com.eudistack.ebw.domain.model.exception.AuthenticationFailedException;
 import com.eudistack.ebw.domain.model.exception.InvalidTicketException;
 import com.eudistack.ebw.domain.model.exception.UnknownCredentialException;
 import com.eudistack.ebw.domain.model.exception.WebAuthnVerificationException;
+import com.eudistack.ebw.domain.repository.OnboardingPreregistrationRepository;
 import com.eudistack.ebw.domain.repository.UserPasskeyRepository;
 import com.eudistack.ebw.domain.repository.WalletUserRepository;
 import com.eudistack.ebw.domain.repository.WebAuthnCeremonyRepository;
@@ -27,6 +28,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
@@ -37,6 +39,12 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * Sign-in with a passkey (FR-12 to FR-17): discoverable credentials without a ticket, or the
  * passkeys of the ticket's account after an email code (FR-09).
+ *
+ * <p>A registration ticket of an onboarding pre-registration that names an account (the holder of an account with
+ * passkeys redeemed an onboarding ticket in a tenant with {@code ebw.onboarding.existing_account_registration}) signs
+ * in like any other. In the same transaction that consumes it, the pre-registration is deleted and
+ * {@link PersonBinding} binds what the ticket's person reference allows to the account. A sign-in adds no passkey,
+ * so there is no "it was not me" row to undo that.
  *
  * <p>The client gets {@code unknown_credential} when the tenant has no passkey with the
  * credential id, and {@code authentication_failed} for any other failure. The fixed reason goes
@@ -59,6 +67,10 @@ public class PasskeyAuthenticationWorkflow {
     private final AuditService auditService;
     private final TransactionRunner transactionRunner;
     private final EmailLocales emailLocales;
+    private final OnboardingPreregistrationRepository preregistrationRepository;
+    private final PersonBinding personBinding;
+    private final AccountEmailNotices accountEmailNotices;
+    private final ExistingAccountRegistrationPolicy existingAccountPolicy;
 
     /** Input of {@link #openSession}. {@code rawTicket} and {@code replacedRefreshToken} are optional. */
     public record OpenSessionCommand(String rawTicket, UUID ceremonyId, String credentialJson,
@@ -71,7 +83,10 @@ public class PasskeyAuthenticationWorkflow {
                                          WalletAuthSettingsService settingsService, WebAuthnVerifier webAuthnVerifier,
                                          SecureRandomGenerator randomGenerator, SessionOpener sessionOpener,
                                          AuditService auditService, TransactionRunner transactionRunner,
-                                         EmailLocales emailLocales) {
+                                         EmailLocales emailLocales,
+                                         OnboardingPreregistrationRepository preregistrationRepository,
+                                         PersonBinding personBinding, AccountEmailNotices accountEmailNotices,
+                                         ExistingAccountRegistrationPolicy existingAccountPolicy) {
         this.ticketService = ticketService;
         this.userRepository = userRepository;
         this.passkeyRepository = passkeyRepository;
@@ -83,6 +98,10 @@ public class PasskeyAuthenticationWorkflow {
         this.auditService = auditService;
         this.transactionRunner = transactionRunner;
         this.emailLocales = emailLocales;
+        this.preregistrationRepository = preregistrationRepository;
+        this.personBinding = personBinding;
+        this.accountEmailNotices = accountEmailNotices;
+        this.existingAccountPolicy = existingAccountPolicy;
     }
 
     public Mono<AuthenticationOptions> startAuthentication(String rawTicket) {
@@ -110,14 +129,21 @@ public class PasskeyAuthenticationWorkflow {
                                                         // As in the registration: the ticket is used up only
                                                         // if the session opens.
                                                         .then(Mono.defer(() -> transactionRunner.inTransaction(
-                                                                consumeTicket(ticket).then(sessionOpener.open(user,
-                                                                        passkey.getId(), command.replacedRefreshToken(),
-                                                                        ticket.isPresent() ? "passkey_with_ticket"
-                                                                                : "passkey")))))
+                                                                consumeTicket(ticket)
+                                                                        .then(bindTicket(ticket, user, passkey))
+                                                                        .flatMap(binding -> sessionOpener.open(user,
+                                                                                passkey.getId(),
+                                                                                command.replacedRefreshToken(),
+                                                                                ticket.isPresent()
+                                                                                        ? "passkey_with_ticket"
+                                                                                        : "passkey")
+                                                                                .map(session -> new Opened(session,
+                                                                                        binding))))))
                                                         // After the commit (EUD-8 AD-10).
-                                                        .flatMap(session -> emailLocales
+                                                        .flatMap(opened -> emailLocales
                                                                 .rememberRequestLanguage(user.getId())
-                                                                .thenReturn(session)))))))
+                                                                .then(noticeOfAddedEmail(user, opened.binding()))
+                                                                .thenReturn(opened.session())))))))
                 .onErrorResume(e -> e instanceof AuthenticationFailedException
                                 || e instanceof UnknownCredentialException,
                         e -> auditRejection(command.ceremonyId(), passkeyRef.get(), e).then(Mono.error(e)));
@@ -206,6 +232,42 @@ public class PasskeyAuthenticationWorkflow {
 
     private Mono<Void> consumeTicket(Optional<RegistrationTicket> ticket) {
         return ticket.map(ticketService::consume).orElseGet(Mono::empty);
+    }
+
+    /** The session and what the ticket bound, for what goes after the commit. */
+    private record Opened(IssuedSession session, PersonBinding.Result binding) {}
+
+    /**
+     * Inside the transaction, once the ticket is consumed: the ticket of an onboarding pre-registration deletes it
+     * (cascading to the ticket) and, with the account row locked so the count of emails is exact, binds the person
+     * to the account. It binds only if the tenant still has {@code ebw.onboarding.existing_account_registration}
+     * effective (read again here) and the key that signs in is not locked: a key added less than 7 days ago to an
+     * account that had keys proves nothing about the person. Otherwise it signs in and binds nothing. Any other
+     * ticket binds nothing.
+     */
+    private Mono<PersonBinding.Result> bindTicket(Optional<RegistrationTicket> ticket, WalletUser user,
+                                                  UserPasskey passkey) {
+        if (ticket.isEmpty() || ticket.get().preregistrationId() == null) {
+            return Mono.just(PersonBinding.Result.NOTHING);
+        }
+        var preregistrationId = ticket.get().preregistrationId();
+        boolean keyLocked = passkey.isLockedAt(Instant.now());
+        return existingAccountPolicy.isEffective()
+                .flatMap(effective -> userRepository.lockById(user.getId())
+                        .then(preregistrationRepository.findById(preregistrationId))
+                        .flatMap(preregistration -> (effective && !keyLocked
+                                ? personBinding.bind(user, preregistration)
+                                : Mono.just(PersonBinding.Result.NOTHING))
+                                .flatMap(binding -> preregistrationRepository.deleteById(preregistrationId)
+                                        .thenReturn(binding))))
+                .defaultIfEmpty(PersonBinding.Result.NOTHING);
+    }
+
+    /** Best effort: the notices email learns that an email was added. */
+    private Mono<Void> noticeOfAddedEmail(WalletUser user, PersonBinding.Result binding) {
+        return binding.addedEmail() == null
+                ? Mono.empty()
+                : accountEmailNotices.added(user, binding.addedEmail().email());
     }
 
     private Mono<Void> auditRejection(UUID ceremonyId, UserPasskey passkey, Throwable e) {

@@ -51,6 +51,17 @@ public final class AuthProblems {
     public static final String LAST_PASSKEY = "last_passkey";
     /** The passkey of the session was added less than 7 days ago to an account that had one (403). */
     public static final String PASSKEY_LOCKED = "passkey_locked";
+    // Emails of the account and person of the ticket (C3 and C4)
+    /** Another account already has the email (409). */
+    public static final String EMAIL_IN_USE = "email_in_use";
+    /** The account already has the maximum number of emails (409). Not in the contract. */
+    public static final String TOO_MANY_EMAILS = "too_many_emails";
+    /** The notices email cannot be removed (409). */
+    public static final String NOTICES_EMAIL = "notices_email";
+    /** No email with that identifier in the account, also when it belongs to another account (404). Not in the contract. */
+    public static final String EMAIL_NOT_FOUND = "email_not_found";
+    /** The email is in the account of another person (409). */
+    public static final String EMAIL_OF_ANOTHER_PERSON = "email_of_another_person";
     /** Not in the contract: cookie endpoint called without {@code X-Wallet-Request: 1}. */
     public static final String FORBIDDEN = "forbidden";
     /** Not in the contract: server failure, for instance a tenant without {@code ebw.webauthn.rp_id}. */

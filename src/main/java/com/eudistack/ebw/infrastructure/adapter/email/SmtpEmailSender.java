@@ -2,6 +2,7 @@ package com.eudistack.ebw.infrastructure.adapter.email;
 
 import com.eudistack.ebw.domain.model.AccountCompleteNotice;
 import com.eudistack.ebw.domain.model.AccountCreatedNotice;
+import com.eudistack.ebw.domain.model.AccountEmailNotice;
 import com.eudistack.ebw.domain.model.EmailLanguage;
 import com.eudistack.ebw.domain.model.NewDeviceNotice;
 import com.eudistack.ebw.domain.model.NewPasskeyNotice;
@@ -58,6 +59,7 @@ public class SmtpEmailSender implements EmailSender {
     private static final String ACCOUNT_COMPLETE_SUBJECT_KEY = "email.account-complete.subject";
     private static final String NEW_DEVICE_TEMPLATE = "new-device-email";
     private static final String NEW_DEVICE_SUBJECT_KEY = "email.new-device.subject";
+    private static final String ACCOUNT_EMAIL_TEMPLATE = "account-email-notice-email";
     /** Dates and times as the wireframes show them, in the tenant's {@code ebw.timezone} (EUD-8 design §2.8). */
     private static final DateTimeFormatter EMAIL_DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private static final DateTimeFormatter EMAIL_TIME = DateTimeFormatter.ofPattern("HH:mm");
@@ -157,6 +159,24 @@ public class SmtpEmailSender implements EmailSender {
                 TIME, EMAIL_TIME.format(notice.registeredAt().atZone(zone)),
                 DEVICE_NAME, notice.deviceName(),
                 "passkeyAdded", notice.passkeyAdded()), DEVICES_URL, notice.devicesUrl()), locale);
+    }
+
+    @Override
+    public Mono<Void> sendAccountEmailNotice(String email, AccountEmailNotice notice, Locale locale) {
+        var prefix = "email.account-email." + switch (notice.kind()) {
+            case ADDED -> "added";
+            case REMOVED -> "removed";
+            case NOTICES_NEW -> "notices-new";
+            case NOTICES_PREVIOUS -> "notices-previous";
+            case NOTICES_CHANGED -> "notices-changed";
+        };
+        return sendBranded(email, ACCOUNT_EMAIL_TEMPLATE, prefix + ".subject", zone -> Map.of(
+                "subjectKey", prefix + ".subject",
+                "bodyKey", prefix + ".body",
+                "hintKey", prefix + ".hint",
+                DATE, EMAIL_DATE.format(notice.at().atZone(zone)),
+                TIME, EMAIL_TIME.format(notice.at().atZone(zone)),
+                "maskedEmail", notice.maskedEmail()), locale);
     }
 
     /** {@code Map.of} rejects nulls: an optional variable is only added when it has a value. */

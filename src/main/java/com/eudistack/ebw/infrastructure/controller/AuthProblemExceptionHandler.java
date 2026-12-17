@@ -1,8 +1,10 @@
 package com.eudistack.ebw.infrastructure.controller;
 
 import com.eudistack.ebw.domain.model.exception.AuthenticationFailedException;
+import com.eudistack.ebw.domain.model.exception.EmailOfAnotherPersonException;
 import com.eudistack.ebw.domain.model.exception.InvalidDisavowalTokenException;
 import com.eudistack.ebw.domain.model.exception.InvalidOnboardingRequestException;
+import com.eudistack.ebw.domain.model.exception.LinkUnavailableException;
 import com.eudistack.ebw.domain.model.exception.NoAccountException;
 import com.eudistack.ebw.domain.model.exception.InvalidOtpException;
 import com.eudistack.ebw.domain.model.exception.InvalidSessionException;
@@ -80,6 +82,18 @@ public class AuthProblemExceptionHandler {
     @ExceptionHandler(OnboardingDisabledException.class)
     public ResponseEntity<ProblemDetail> handleOnboardingDisabled(OnboardingDisabledException ex) {
         return problem(HttpStatus.FORBIDDEN, AuthProblems.ONBOARDING_DISABLED);
+    }
+
+    /** The email is in the account of another person (C3): nothing was stored. */
+    @ExceptionHandler(EmailOfAnotherPersonException.class)
+    public ResponseEntity<ProblemDetail> handleEmailOfAnotherPerson(EmailOfAnotherPersonException ex) {
+        return problem(HttpStatus.CONFLICT, AuthProblems.EMAIL_OF_ANOTHER_PERSON);
+    }
+
+    /** The "it was not me" link cannot be promised: the key is not added. */
+    @ExceptionHandler(LinkUnavailableException.class)
+    public ResponseEntity<ProblemDetail> handleLinkUnavailable(LinkUnavailableException ex) {
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, AuthProblems.SERVICE_UNAVAILABLE);
     }
 
     @ExceptionHandler(OnboardingTicketNotFoundException.class)

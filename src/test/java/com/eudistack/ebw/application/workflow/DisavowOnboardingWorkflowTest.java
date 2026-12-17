@@ -60,6 +60,7 @@ class DisavowOnboardingWorkflowTest {
     @Mock private AuditService auditService;
     @Mock private WalletInstanceRevoker walletInstanceRevoker;
     @Mock private EmailLocales emailLocales;
+    @Mock private BindingUndo bindingUndo;
 
     private DisavowOnboardingWorkflow workflow;
     private WalletUser account;
@@ -70,8 +71,11 @@ class DisavowOnboardingWorkflowTest {
     void setUp() {
         workflow = new DisavowOnboardingWorkflow(disavowalRepository, refreshTokenRepository, passkeyRepository,
                 userRepository, onboardingSettings, emailSender, hashProvider, transactionRunner, auditService,
-                walletInstanceRevoker, emailLocales);
+                walletInstanceRevoker, emailLocales, bindingUndo);
         lenient().when(walletInstanceRevoker.revokeRegisteredWith(any(), any())).thenReturn(reactor.core.publisher.Flux.empty());
+        lenient().when(userRepository.lockById(any())).thenAnswer(inv -> Mono.just(account));
+        lenient().when(bindingUndo.undo(any(), any(), org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenReturn(Mono.just(false));
         lenient().when(emailLocales.tenantDefault()).thenReturn(Mono.just(java.util.Locale.of("es")));
         account = WalletUser.create(EMAIL, new byte[WalletUser.USER_HANDLE_LENGTH]);
         passkeyId = UUID.randomUUID();
@@ -225,5 +229,36 @@ class DisavowOnboardingWorkflowTest {
         assertThat(OnboardingAlert.mask("ana.garcia@cgcom.es")).isEqualTo("a***@cgcom.es");
         assertThat(OnboardingAlert.mask("x")).isEqualTo("x***");
         assertThat(OnboardingAlert.mask(null)).isEqualTo("***");
+    }
+
+    @Test
+    void disavow_locksTheAccountRowAndUndoesEverything() {
+        // Act
+        StepVerifier.create(workflow.disavow(TOKEN)).verifyComplete();
+
+        // Assert: the same order as DeletePasskeyWorkflow, so a removal and a registration never interleave
+        verify(userRepository).lockById(account.getId());
+        verify(walletInstanceRevoker).revokeRegisteredWith(passkeyId, account.getId());
+        verify(refreshTokenRepository).revokeByUserId(account.getId());
+        verify(passkeyRepository).deleteById(passkeyId);
+    }
+
+    @Test
+    void disavow_ticketBoundAnEmailAndThePerson_undoesBothAndTracesIt() {
+        // Arrange
+        var emailId = UUID.randomUUID();
+        var bound = OnboardingDisavowal.pending(account.getId(), passkeyId, "portal-machine.cgcom.es",
+                Instant.parse("2026-10-30T09:42:00Z"), false, emailId, true);
+        when(disavowalRepository.consume(HASH)).thenReturn(Mono.just(bound));
+        when(bindingUndo.undo(account.getId(), emailId, true)).thenReturn(Mono.just(true));
+
+        // Act
+        StepVerifier.create(workflow.disavow(TOKEN)).verifyComplete();
+
+        // Assert
+        verify(bindingUndo).undo(account.getId(), emailId, true);
+        verify(auditService).record("onboarding_disavowal", bound.id(), AuthAuditEvents.ONBOARDING_DISAVOWED,
+                account.getId(), Map.of("requested_by", "portal-machine.cgcom.es", "passkey_removed", true,
+                        "email_removed", true, "person_ref_cleared", true));
     }
 }

@@ -74,6 +74,9 @@ class PasskeyRegistrationWorkflowTest {
 
     @Mock private EmailLocales emailLocales;
     @Mock private AddedPasskeyNotice addedPasskeyNotice;
+    @Mock private ExistingAccountRegistrationPolicy existingAccountPolicy;
+    @Mock private PersonBinding personBinding;
+    @Mock private AccountEmailNotices accountEmailNotices;
     private PasskeyRegistrationWorkflow workflow;
     private WalletUser user;
     private RegistrationTicket ticket;
@@ -84,11 +87,15 @@ class PasskeyRegistrationWorkflowTest {
     @BeforeEach
     void setUp() {
         lenient().when(emailLocales.rememberRequestLanguage(any())).thenReturn(Mono.empty());
+        lenient().when(existingAccountPolicy.isEffective()).thenReturn(Mono.just(false));
+        lenient().when(addedPasskeyNotice.linkability()).thenReturn(Mono.just(java.util.Optional.of(false)));
+        lenient().when(personBinding.bind(any(), any())).thenReturn(Mono.just(PersonBinding.Result.NOTHING));
         var steps = new PasskeyRegistrationSteps(passkeyRepository, ceremonyRepository, settingsService, custodyPolicy,
                 webAuthnVerifier, auditService);
         var onboardingRegistration = new RegisterOnboardingPasskeyWorkflow(ticketService, userRepository,
                 passkeyRepository, sessionOpener, auditService, transactionRunner, preregistrationRepository,
-                disavowalRepository, steps, emailLocales);
+                disavowalRepository, steps, emailLocales, existingAccountPolicy, addedPasskeyNotice,
+                personBinding, accountEmailNotices);
         workflow = new PasskeyRegistrationWorkflow(ticketService, userRepository, passkeyRepository, ceremonyRepository,
                 randomGenerator, sessionOpener, authTokenService, emailLocales, auditService, transactionRunner, steps,
                 onboardingRegistration, addedPasskeyNotice);
@@ -106,7 +113,7 @@ class PasskeyRegistrationWorkflowTest {
         lenient().when(auditService.record(any(), any(), any(), any(), any())).thenReturn(Mono.empty());
         lenient().when(transactionRunner.inTransaction(any())).thenAnswer(inv -> inv.getArgument(0));
         lenient().when(userRepository.lockById(user.getId())).thenReturn(Mono.just(user));
-        lenient().when(addedPasskeyNotice.canLink()).thenReturn(Mono.just(true));
+        lenient().when(addedPasskeyNotice.linkability()).thenReturn(Mono.just(java.util.Optional.of(true)));
         lenient().when(addedPasskeyNotice.recordDisavowal(any())).thenReturn(Mono.empty());
         lenient().when(addedPasskeyNotice.send(any(), any(), anyBoolean())).thenReturn(Mono.empty());
     }
@@ -119,7 +126,8 @@ class PasskeyRegistrationWorkflowTest {
         when(webAuthnVerifier.verifyRegistration("{json}", ceremony.challenge(), RP)).thenReturn(verified);
         when(passkeyRepository.findByCredentialId("cred-1")).thenReturn(Mono.empty());
         when(ticketService.consume(ticket)).thenReturn(Mono.empty());
-        when(passkeyRepository.countByUserId(user.getId())).thenReturn(Mono.just(previousPasskeys));
+        when(userRepository.hasPasskeyHistory(user.getId())).thenReturn(Mono.just(previousPasskeys > 0));
+        lenient().when(userRepository.recordFirstPasskey(any(), any())).thenReturn(Mono.empty());
         lenient().when(passkeyRepository.insert(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
         lenient().when(sessionOpener.open(eq(user), any(), eq(null), eq("registration"))).thenReturn(Mono.just(session));
         lenient().when(authTokenService.markFirstPasskey(session.sessionId())).thenReturn(Mono.empty());
@@ -208,7 +216,7 @@ class PasskeyRegistrationWorkflowTest {
     void register_secondPasskeyOfATenantWithoutWalletUrl_recordsNoDisavowalAndSendsTheEmailWithoutLink() {
         // Arrange
         verifiesAndStores(1);
-        when(addedPasskeyNotice.canLink()).thenReturn(Mono.just(false));
+        when(addedPasskeyNotice.linkability()).thenReturn(Mono.just(java.util.Optional.of(false)));
 
         // Act
         StepVerifier.create(workflow.register(command(null))).expectNext(session).verifyComplete();
@@ -230,7 +238,7 @@ class PasskeyRegistrationWorkflowTest {
     }
 
     @Test
-    void register_anyPasskey_locksTheAccountBeforeCountingItsPasskeys() {
+    void register_anyPasskey_locksTheAccountBeforeReadingItsPasskeyHistory() {
         // Arrange: two registrations at once must not both count as the first
         verifiesAndStores(0);
 
@@ -240,7 +248,7 @@ class PasskeyRegistrationWorkflowTest {
         // Assert
         var order = inOrder(userRepository, passkeyRepository);
         order.verify(userRepository).lockById(user.getId());
-        order.verify(passkeyRepository).countByUserId(user.getId());
+        order.verify(userRepository).hasPasskeyHistory(user.getId());
         order.verify(passkeyRepository).insert(any());
     }
 

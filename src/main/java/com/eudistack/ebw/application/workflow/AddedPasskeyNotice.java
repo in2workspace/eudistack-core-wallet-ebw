@@ -3,12 +3,15 @@ package com.eudistack.ebw.application.workflow;
 import com.eudistack.ebw.domain.model.OnboardingDisavowal;
 import com.eudistack.ebw.domain.model.UserPasskey;
 import com.eudistack.ebw.domain.model.WalletUser;
+import com.eudistack.ebw.domain.model.exception.LinkUnavailableException;
 import com.eudistack.ebw.domain.repository.OnboardingDisavowalRepository;
 import com.eudistack.ebw.domain.service.OnboardingSettingsService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
+
+import java.util.Optional;
 
 /**
  * The holder must know at once when a passkey is added to an account that already had one, and must be able to
@@ -17,7 +20,7 @@ import reactor.core.publisher.Mono;
  * <ol>
  *   <li>{@link #recordDisavowal}, inside the registration transaction: the "it was not me" row, with the
  *       passkey, that the email will give a link to. Only if the tenant has a {@code ebw.wallet_url}
- *       ({@link #canLink}), as the link points at the Wallet App.</li>
+ *       ({@link #linkability}), as the link points at the Wallet App.</li>
  *   <li>{@link #send}, right after the commit: the email with the link, or, without a {@code wallet_url}, the
  *       new-passkey email without one. Best effort, never errors.</li>
  * </ol>
@@ -47,14 +50,33 @@ public class AddedPasskeyNotice {
         this.notices = notices;
     }
 
-    /** Whether the tenant can give the holder the "it was not me" link. A failure to read it is "no". */
-    public Mono<Boolean> canLink() {
+    /**
+     * Whether the tenant can give the holder the "it was not me" link: empty inside the {@link Optional} when its
+     * wallet address could not be read. Use {@link #resolve} once it is known whether the account had keys.
+     */
+    public Mono<Optional<Boolean>> linkability() {
         return onboardingSettings.current()
-                .map(settings -> settings.walletUrl() != null)
+                .map(settings -> Optional.of(settings.walletUrl() != null))
                 .onErrorResume(e -> {
                     log.warn("Could not read the wallet address of the tenant: {}", e.getClass().getSimpleName());
-                    return Mono.just(false);
+                    return Mono.just(Optional.<Boolean>empty());
                 });
+    }
+
+    /**
+     * Fails closed: a key added to an account that had keys needs the link, so an unknown answer fails the
+     * registration. For the first key of an account the link is not needed, and unknown counts as "no link".
+     *
+     * @throws LinkUnavailableException the account had keys and the wallet address could not be read
+     */
+    static boolean resolve(Optional<Boolean> linkable, boolean accountHadKeys) {
+        if (linkable.isPresent()) {
+            return linkable.get();
+        }
+        if (accountHadKeys) {
+            throw new LinkUnavailableException();
+        }
+        return false;
     }
 
     /** Inside the registration transaction. Without a token: the email assigns it when it goes. */
