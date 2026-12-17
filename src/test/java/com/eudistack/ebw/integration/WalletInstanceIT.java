@@ -174,27 +174,31 @@ class WalletInstanceIT extends IntegrationTestBase {
     }
 
     @Test
-    void secondDeviceWithANewPasskey_getsOneNewDeviceEmailThatSaysIt() {
-        // EUD-8 AC-07, AD-11 and EUD-15 AC-10: one email, the new-device one with the passkey line
+    void secondDeviceWithANewPasskey_getsTheNewPasskeyEmailAtRegistrationAndTheNewDeviceEmailWithoutThePasskeyLine() {
+        // The new-passkey email goes right after the registration of the passkey (this tenant has no wallet_url, so
+        // the one without link); the device registered in that session gets its own email, which no longer says
+        // that a passkey was added.
         var email = email("second");
         var client = authClient();
         var first = client.signUp(email, new SoftwareAuthenticator(TEST_ORIGIN)).accessToken();
         register(first, "Mac · Chrome", "desktop", "es").expectStatus().isCreated();
 
         var second = client.signUp(email, new SoftwareAuthenticator(TEST_ORIGIN)).accessToken();
+        assertThat(keyAddedEmailsTo(email)).isEqualTo(1);
         register(second, "Windows · Edge", "desktop", "es").expectStatus().isCreated();
 
         var notice = ArgumentCaptor.forClass(NewDeviceNotice.class);
         verify(emailSender).sendNewDeviceNotice(eq(email), notice.capture(), any());
         assertThat(notice.getValue().deviceName()).isEqualTo("Windows · Edge");
-        assertThat(notice.getValue().passkeyAdded()).isTrue();
-        verify(emailSender, never()).sendNewPasskeyNotice(anyString(), any(), any());
+        assertThat(notice.getValue().passkeyAdded()).isFalse();
+        assertThat(keyAddedEmailsTo(email)).isEqualTo(1);
     }
 
     @Test
-    void secondPasskeyWithoutDevice_sessionEnds_theHousekeepingSendsTheNewPasskeyEmailOnce() {
-        // EUD-8 FR-10, AD-11: the session that added the passkey ends without registering or binding a device.
-        // The step of the hourly housekeeping, run for the test tenant (it is not in public.tenant_registry here).
+    void sessionMarkedBeforeTheLock_endsWithoutADevice_theHousekeepingSendsTheNewPasskeyEmailOnce() {
+        // EUD-8 FR-10, AD-11: the marks a registration of before the 7-day lock left are still sent when the session
+        // ends without registering or binding a device. The step of the hourly housekeeping, run for the test tenant
+        // (it is not in public.tenant_registry here).
         var email = email("deferred");
         var client = authClient();
         var first = client.signUp(email, new SoftwareAuthenticator(TEST_ORIGIN)).accessToken();
@@ -202,16 +206,21 @@ class WalletInstanceIT extends IntegrationTestBase {
         var second = client.signUp(email, new SoftwareAuthenticator(TEST_ORIGIN));
         var pendingMark = "SELECT count(*) AS n FROM refresh_token t JOIN wallet_user u ON u.id = t.user_id"
                 + " WHERE u.email = '" + email + "' AND t.passkey_notice_pending";
+        // A registration of this version marks nothing: the mark of before is written by hand
+        assertThat(query(pendingMark).getFirst()).containsEntry("n", 0L);
+        sql("UPDATE refresh_token SET passkey_notice_pending = true WHERE passkey_id = '" + second.passkeyId() + "'");
         assertThat(query(pendingMark).getFirst()).doesNotContainEntry("n", 0L);
+        // The email of the registration already went
+        assertThat(keyAddedEmailsTo(email)).isEqualTo(1);
 
         client.endSessionSpec("current", second.accessToken(), true).expectStatus().isNoContent();
         sendPendingNotices();
 
-        verify(emailSender).sendNewPasskeyNotice(eq(email), any(), any());
+        assertThat(keyAddedEmailsTo(email)).isEqualTo(2);
         assertThat(query(pendingMark).getFirst()).containsEntry("n", 0L);
 
         sendPendingNotices();
-        verify(emailSender).sendNewPasskeyNotice(eq(email), any(), any());
+        assertThat(keyAddedEmailsTo(email)).isEqualTo(2);
     }
 
     private void sendPendingNotices() {
@@ -295,8 +304,11 @@ class WalletInstanceIT extends IntegrationTestBase {
         var lostAuthenticator = new SoftwareAuthenticator(TEST_ORIGIN);
         var lost = client.signUp(email, lostAuthenticator).accessToken();
         var lostDevice = idOf(register(lost, "Lost phone", "mobile", "es").expectStatus().isCreated());
-        var mine = client.signUp(email, new SoftwareAuthenticator(TEST_ORIGIN)).accessToken();
+        var mineSession = client.signUp(email, new SoftwareAuthenticator(TEST_ORIGIN));
+        var mine = mineSession.accessToken();
         register(mine, "Mac · Chrome", "desktop", "es").expectStatus().isCreated();
+        // The passkey added now is locked for 7 days (PasskeyLockIT): this test is about the revocation itself
+        sql("UPDATE user_passkey SET locked_until = NULL WHERE id = '" + mineSession.passkeyId() + "'");
 
         webClient.delete().uri(INSTANCES + "/" + lostDevice).header(HttpHeaders.AUTHORIZATION, "Bearer " + mine)
                 .exchange().expectStatus().isNoContent();

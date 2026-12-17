@@ -148,7 +148,7 @@ public class RegisterOnboardingPasskeyWorkflow {
     private Mono<OnboardingStored> storePasskey(RegisterPasskeyCommand command, OnboardingAccount account,
                                                 VerifiedPasskeyRegistration verified, boolean prfSupported,
                                                 OnboardingPreregistration preregistration) {
-        return steps.storePasskey(account.user(), verified, prfSupported)
+        return steps.storePasskey(account.user(), verified, prfSupported, null)
                 .flatMap(passkey -> passkeyRepository.markOnboarding(passkey.getId(), preregistration.id())
                         .then(sessionOpener.open(account.user(), passkey.getId(), command.replacedRefreshToken(),
                                 "registration"))

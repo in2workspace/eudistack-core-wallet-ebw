@@ -138,7 +138,8 @@ public class SmtpEmailSender implements EmailSender {
                 "disavowalUrl", notice.disavowalUrl(),
                 "walletUrl", notice.walletUrl(),
                 "linkExpiresAt", EMAIL_DATE.format(notice.linkExpiresAt().atZone(zone)),
-                "accountCreated", notice.accountCreated()), DEVICE_NAME, notice.deviceName()), locale);
+                "accountCreated", notice.accountCreated(),
+                "lockDays", notice.lockDays()), DEVICE_NAME, notice.deviceName()), locale);
     }
 
     @Override

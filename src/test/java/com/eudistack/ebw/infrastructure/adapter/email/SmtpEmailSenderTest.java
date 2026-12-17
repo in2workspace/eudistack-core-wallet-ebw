@@ -272,7 +272,7 @@ class SmtpEmailSenderTest {
         // FR-29 and EUD-15 AC-09: the new-account email carries the name of the device
         when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
         var notice = new AccountCreatedNotice(AT, "https://cgcom.eudistack.net/not-me#tok",
-                Instant.parse("2026-11-06T09:42:00Z"), true, "iPhone · Safari", "https://cgcom.eudistack.net");
+                Instant.parse("2026-11-06T09:42:00Z"), true, "iPhone · Safari", "https://cgcom.eudistack.net", 0);
 
         MimeMessage message = capture(sender.sendAccountCreatedNotice("ana@cgcom.es", notice, ES), "cgcom");
 
@@ -293,15 +293,71 @@ class SmtpEmailSenderTest {
         // EC-01, P17 (provisional texts)
         when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
         var notice = new AccountCreatedNotice(AT, "https://cgcom.eudistack.net/not-me#tok",
-                Instant.parse("2026-11-06T09:42:00Z"), false, "iPhone · Safari", "https://cgcom.eudistack.net");
+                Instant.parse("2026-11-06T09:42:00Z"), false, "iPhone · Safari", "https://cgcom.eudistack.net", 0);
 
         MimeMessage message = capture(sender.sendAccountCreatedNotice("ana@cgcom.es", notice, Locale.ENGLISH),
                 "cgcom");
 
-        assertThat(message.getSubject()).isEqualTo("A passkey has been added to your CGCOM digital wallet");
+        assertThat(message.getSubject()).isEqualTo("You have a new passkey");
         assertThat(htmlOf(message))
                 .contains("On 30/10/2026 at 10:42 a passkey was added to your wallet, on")
                 .doesNotContain("You created your digital wallet");
+    }
+
+    @Test
+    void sendAccountCreatedNotice_addedPasskeyWithoutDevice_saysTheLockAndHowToSayItWasNotYou() throws Exception {
+        when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
+        var notice = new AccountCreatedNotice(AT, "https://cgcom.eudistack.net/not-me#tok",
+                Instant.parse("2026-11-06T09:42:00Z"), false, null, "https://cgcom.eudistack.net", 7);
+
+        MimeMessage message = capture(sender.sendAccountCreatedNotice("ana@cgcom.es", notice, ES), "cgcom");
+
+        assertThat(message.getSubject()).isEqualTo("Tienes una llave de acceso nueva");
+        assertThat(htmlOf(message))
+                .contains("El 30/10/2026 a las 10:42 se añadió una llave de acceso a tu cartera.")
+                .doesNotContain("en «")
+                .contains("Durante 7 días, esta llave no puede quitar otras llaves, dispositivos ni correos.")
+                .contains("Si no has sido tú, usa el enlace.")
+                .contains("href=\"https://cgcom.eudistack.net/not-me#tok\"");
+    }
+
+    @Test
+    void sendAccountCreatedNotice_addedPasskeyInCatalan_saysTheLock() throws Exception {
+        when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
+        var notice = new AccountCreatedNotice(AT, "https://cgcom.eudistack.net/not-me#tok",
+                Instant.parse("2026-11-06T09:42:00Z"), false, null, "https://cgcom.eudistack.net", 7);
+
+        MimeMessage message = capture(sender.sendAccountCreatedNotice("ana@cgcom.es", notice, Locale.of("ca")),
+                "cgcom");
+
+        assertThat(message.getSubject()).isEqualTo("Tens una clau d'accés nova");
+        assertThat(htmlOf(message)).contains("Durant 7 dies, aquesta clau no pot treure altres claus, dispositius ni correus.")
+                .contains("Si no has estat tu, fes servir l&#39;enllaç.");
+    }
+
+    @Test
+    void sendAccountCreatedNotice_addedPasskeyInEnglish_saysTheLock() throws Exception {
+        when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
+        var notice = new AccountCreatedNotice(AT, "https://cgcom.eudistack.net/not-me#tok",
+                Instant.parse("2026-11-06T09:42:00Z"), false, null, "https://cgcom.eudistack.net", 7);
+
+        MimeMessage message = capture(sender.sendAccountCreatedNotice("ana@cgcom.es", notice, Locale.ENGLISH),
+                "cgcom");
+
+        assertThat(message.getSubject()).isEqualTo("You have a new passkey");
+        assertThat(htmlOf(message)).contains("For 7 days, this passkey cannot remove other passkeys, devices or emails.")
+                .contains("If it was not you, use the link.");
+    }
+
+    @Test
+    void sendAccountCreatedNotice_newAccount_saysNothingOfLockNorOfAnAddedPasskey() throws Exception {
+        when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
+        var notice = new AccountCreatedNotice(AT, "https://cgcom.eudistack.net/not-me#tok",
+                Instant.parse("2026-11-06T09:42:00Z"), true, "iPhone · Safari", "https://cgcom.eudistack.net", 0);
+
+        MimeMessage message = capture(sender.sendAccountCreatedNotice("ana@cgcom.es", notice, ES), "cgcom");
+
+        assertThat(htmlOf(message)).doesNotContain("Durante").doesNotContain("Si no has sido tú, usa el enlace.");
     }
 
     // --- Alerta al contacto de seguridad ---

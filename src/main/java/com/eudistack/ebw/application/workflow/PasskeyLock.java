@@ -1,0 +1,43 @@
+package com.eudistack.ebw.application.workflow;
+
+import com.eudistack.ebw.domain.model.exception.InvalidSessionException;
+import com.eudistack.ebw.domain.model.exception.PasskeyLockedException;
+import com.eudistack.ebw.domain.repository.UserPasskeyRepository;
+import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
+
+import java.time.Instant;
+
+/**
+ * The 7-day lock of a passkey added to an account that already had one ({@link com.eudistack.ebw.domain.model.UserPasskey#LOCK_DURATION}).
+ * Every operation of the holder that needs full permissions asks here first: removing other passkeys, revoking
+ * other devices, and changing emails. The first passkey of an account, and the passkeys that existed before the
+ * lock, are never locked.
+ */
+@Component
+public class PasskeyLock {
+
+    private final UserPasskeyRepository passkeyRepository;
+
+    public PasskeyLock(UserPasskeyRepository passkeyRepository) {
+        this.passkeyRepository = passkeyRepository;
+    }
+
+    /**
+     * Completes if the passkey of the session has full permissions.
+     *
+     * @throws PasskeyLockedException (signal) the passkey is locked; carries when it stops being
+     * @throws InvalidSessionException (signal) the passkey of the session no longer exists
+     */
+    public Mono<Void> requireFullPermissions(WalletSession session) {
+        return requireFullPermissions(session, Instant.now());
+    }
+
+    Mono<Void> requireFullPermissions(WalletSession session, Instant now) {
+        return passkeyRepository.findByIdAndUserId(session.passkeyId(), session.userId())
+                .switchIfEmpty(Mono.error(new InvalidSessionException()))
+                .flatMap(passkey -> passkey.isLockedAt(now)
+                        ? Mono.<Void>error(new PasskeyLockedException(passkey.getLockedUntil()))
+                        : Mono.<Void>empty());
+    }
+}

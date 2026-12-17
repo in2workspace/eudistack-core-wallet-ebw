@@ -9,10 +9,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 
 /**
  * EUD-8 registration (FR-03 to FR-11): account created when the code is verified, registration
@@ -174,15 +170,20 @@ class PasskeyRegistrationIT extends IntegrationTestBase {
     }
 
     @Test
-    void registerPasskey_secondPasskeyOfTheAccount_defersTheEmailToTheDeviceStep() {
+    void registerPasskey_secondPasskeyOfTheAccount_emailsTheHolderAtOnceAndOnlyOnce() {
         var auth = authClient();
         var email = email("reg-notice");
         auth.signUp(email, new SoftwareAuthenticator(TEST_ORIGIN));
+        assertThat(keyAddedEmailsTo(email)).isZero();
 
         auth.signUp(email, new SoftwareAuthenticator(TEST_ORIGIN));
 
-        // EUD-8 AD-11: the session is marked; the email goes when it binds or registers a device.
-        verify(emailSender, never()).sendNewPasskeyNotice(eq(email), any(), any());
+        // Right after the registration, with no device and no mark for the hourly task. With ebw.wallet_url it is
+        // the email with the "it was not me" link; without it, the new-passkey email (PasskeyLockIT covers both,
+        // each in a tenant of its own: this tenant is shared by the whole suite).
+        assertThat(keyAddedEmailsTo(email)).isEqualTo(1);
+        assertThat(query("SELECT count(*) AS n FROM refresh_token t JOIN wallet_user u ON u.id = t.user_id"
+                + " WHERE u.email = '" + email + "' AND t.passkey_notice_pending").getFirst()).containsEntry("n", 0L);
     }
 
     @Test

@@ -43,6 +43,12 @@ public interface RefreshTokenRepository {
     Mono<Long> revokeByUserId(UUID userId);
 
     /**
+     * Ends every session opened with the passkey, before the passkey is deleted. Emits each session ended, once;
+     * none if they had already ended.
+     */
+    Flux<UUID> revokeByPasskeyId(UUID passkeyId);
+
+    /**
      * Whether the session is alive and the active Wallet Instance it is bound to, in one query (EUD-15 AD-2).
      * A token of the family that a rotation stored without the binding does not hide the one that has it.
      */
@@ -65,9 +71,6 @@ public interface RefreshTokenRepository {
      * a binding or a cleared notice that landed during the rotation is not lost.
      */
     Mono<Void> inheritSessionState(UUID newTokenId, UUID previousTokenId);
-
-    /** Marks the session as owing the new-passkey email (EUD-8 AD-11). */
-    Mono<Void> markPasskeyNoticePending(UUID sessionId);
 
     /** Marks the session as the one that registered the first passkey of its account: a new account (EUD-15 FR-08). */
     Mono<Void> markFirstPasskey(UUID sessionId);

@@ -5,6 +5,7 @@ import com.eudistack.ebw.domain.model.WalletInstance.DeviceType;
 import com.eudistack.ebw.domain.model.WalletInstance.RevokedBy;
 import com.eudistack.ebw.domain.model.WalletInstance.Status;
 import com.eudistack.ebw.domain.model.exception.InvalidWalletInstanceException;
+import com.eudistack.ebw.domain.model.exception.PasskeyLockedException;
 import com.eudistack.ebw.domain.model.exception.WalletInstanceNotFoundException;
 import com.eudistack.ebw.domain.repository.RefreshTokenRepository;
 import com.eudistack.ebw.domain.repository.WalletInstanceRepository;
@@ -47,6 +48,7 @@ class ManageWalletInstancesWorkflowTest {
     @Mock private RefreshTokenRepository refreshTokenRepository;
     @Mock private AuditService auditService;
     @Mock private TransactionRunner transactionRunner;
+    @Mock private PasskeyLock passkeyLock;
 
     private final UUID userId = UUID.randomUUID();
     private WalletInstanceRevoker revoker;
@@ -55,6 +57,7 @@ class ManageWalletInstancesWorkflowTest {
     void setUp() {
         revoker = new WalletInstanceRevoker(instanceRepository, refreshTokenRepository, auditService);
         lenient().when(transactionRunner.inTransaction(any())).thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(passkeyLock.requireFullPermissions(any())).thenReturn(Mono.empty());
         lenient().when(auditService.record(any(), any(), any(), any(), any())).thenReturn(Mono.empty());
     }
 
@@ -133,7 +136,7 @@ class ManageWalletInstancesWorkflowTest {
         when(instanceRepository.revokeIfActive(other.id(), other.userId(), RevokedBy.HOLDER)).thenReturn(Mono.just(true));
         when(refreshTokenRepository.revokeByWalletInstanceId(other.id())).thenReturn(Flux.just(endedSession));
 
-        StepVerifier.create(new RevokeWalletInstanceWorkflow(instanceRepository, revoker, transactionRunner)
+        StepVerifier.create(new RevokeWalletInstanceWorkflow(instanceRepository, revoker, transactionRunner, passkeyLock)
                         .revoke(session(UUID.randomUUID()), other.id()))
                 .expectNext(List.of(endedSession))
                 .verifyComplete();
@@ -152,7 +155,7 @@ class ManageWalletInstancesWorkflowTest {
         when(instanceRepository.revokeIfActive(current.id(), current.userId(), RevokedBy.HOLDER)).thenReturn(Mono.just(true));
         when(refreshTokenRepository.revokeByWalletInstanceId(current.id())).thenReturn(Flux.empty());
 
-        StepVerifier.create(new RevokeWalletInstanceWorkflow(instanceRepository, revoker, transactionRunner)
+        StepVerifier.create(new RevokeWalletInstanceWorkflow(instanceRepository, revoker, transactionRunner, passkeyLock)
                         .revoke(session(current.id()), current.id()))
                 .expectNextCount(1)
                 .verifyComplete();
@@ -164,12 +167,62 @@ class ManageWalletInstancesWorkflowTest {
     }
 
     @Test
+    void revoke_otherDeviceWithALockedPasskey_isRefusedAndChangesNothing() {
+        var other = instance("Mac · Chrome", null);
+        var availableAt = Instant.now().plus(java.time.Duration.ofDays(3));
+        var session = session(UUID.randomUUID());
+        when(instanceRepository.findByIdAndUserId(other.id(), userId)).thenReturn(Mono.just(other));
+        when(passkeyLock.requireFullPermissions(session))
+                .thenReturn(Mono.error(new PasskeyLockedException(availableAt)));
+
+        StepVerifier.create(new RevokeWalletInstanceWorkflow(instanceRepository, revoker, transactionRunner, passkeyLock)
+                        .revoke(session, other.id()))
+                .expectErrorSatisfies(e -> assertThat(e).isInstanceOf(PasskeyLockedException.class))
+                .verify();
+
+        verify(instanceRepository, never()).revokeIfActive(any(), any(), any());
+        verify(refreshTokenRepository, never()).revokeByWalletInstanceId(any());
+    }
+
+    @Test
+    void revoke_currentDeviceWithALockedPasskey_isAlwaysAllowed() {
+        var current = instance("iPhone · Safari", null);
+        var session = session(current.id());
+        lenient().when(passkeyLock.requireFullPermissions(session))
+                .thenReturn(Mono.error(new PasskeyLockedException(Instant.now().plus(java.time.Duration.ofDays(3)))));
+        when(instanceRepository.findByIdAndUserId(current.id(), userId)).thenReturn(Mono.just(current));
+        when(instanceRepository.revokeIfActive(current.id(), current.userId(), RevokedBy.HOLDER)).thenReturn(Mono.just(true));
+        when(refreshTokenRepository.revokeByWalletInstanceId(current.id())).thenReturn(Flux.empty());
+
+        StepVerifier.create(new RevokeWalletInstanceWorkflow(instanceRepository, revoker, transactionRunner, passkeyLock)
+                        .revoke(session, current.id()))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        verify(passkeyLock, never()).requireFullPermissions(any());
+    }
+
+    @Test
+    void revoke_alreadyRevokedWithALockedPasskey_isAnsweredAsToday() {
+        var revoked = new WalletInstance(UUID.randomUUID(), userId, "Old", DeviceType.MOBILE, Status.REVOKED,
+                Instant.now(), null, Instant.now(), RevokedBy.INACTIVITY, UUID.randomUUID());
+        when(instanceRepository.findByIdAndUserId(revoked.id(), userId)).thenReturn(Mono.just(revoked));
+
+        StepVerifier.create(new RevokeWalletInstanceWorkflow(instanceRepository, revoker, transactionRunner, passkeyLock)
+                        .revoke(session(null), revoked.id()))
+                .expectNext(List.of())
+                .verifyComplete();
+
+        verify(passkeyLock, never()).requireFullPermissions(any());
+    }
+
+    @Test
     void revoke_alreadyRevoked_isAcceptedWithoutEffects() {
         var revoked = new WalletInstance(UUID.randomUUID(), userId, "Old", DeviceType.MOBILE, Status.REVOKED,
                 Instant.now(), null, Instant.now(), RevokedBy.INACTIVITY, UUID.randomUUID());
         when(instanceRepository.findByIdAndUserId(revoked.id(), userId)).thenReturn(Mono.just(revoked));
 
-        StepVerifier.create(new RevokeWalletInstanceWorkflow(instanceRepository, revoker, transactionRunner)
+        StepVerifier.create(new RevokeWalletInstanceWorkflow(instanceRepository, revoker, transactionRunner, passkeyLock)
                         .revoke(session(null), revoked.id()))
                 .expectNext(List.of())
                 .verifyComplete();
@@ -184,7 +237,7 @@ class ManageWalletInstancesWorkflowTest {
         var id = UUID.randomUUID();
         when(instanceRepository.findByIdAndUserId(id, userId)).thenReturn(Mono.empty());
 
-        StepVerifier.create(new RevokeWalletInstanceWorkflow(instanceRepository, revoker, transactionRunner)
+        StepVerifier.create(new RevokeWalletInstanceWorkflow(instanceRepository, revoker, transactionRunner, passkeyLock)
                         .revoke(session(null), id))
                 .expectError(WalletInstanceNotFoundException.class)
                 .verify();
@@ -198,7 +251,7 @@ class ManageWalletInstancesWorkflowTest {
         when(instanceRepository.findByIdAndUserId(other.id(), userId)).thenReturn(Mono.just(other));
         when(instanceRepository.revokeIfActive(other.id(), other.userId(), RevokedBy.HOLDER)).thenReturn(Mono.just(false));
 
-        StepVerifier.create(new RevokeWalletInstanceWorkflow(instanceRepository, revoker, transactionRunner)
+        StepVerifier.create(new RevokeWalletInstanceWorkflow(instanceRepository, revoker, transactionRunner, passkeyLock)
                         .revoke(session(null), other.id()))
                 .expectNext(List.of())
                 .verifyComplete();

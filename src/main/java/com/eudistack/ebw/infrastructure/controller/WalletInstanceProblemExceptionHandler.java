@@ -2,6 +2,7 @@ package com.eudistack.ebw.infrastructure.controller;
 
 import com.eudistack.ebw.domain.model.exception.InvalidSessionException;
 import com.eudistack.ebw.domain.model.exception.InvalidWalletInstanceException;
+import com.eudistack.ebw.domain.model.exception.PasskeyLockedException;
 import com.eudistack.ebw.domain.model.exception.RateLimitExceededException;
 import com.eudistack.ebw.domain.model.exception.WalletInstanceNotFoundException;
 import com.eudistack.ebw.domain.model.exception.WalletInstanceRevokedException;
@@ -44,6 +45,14 @@ public class WalletInstanceProblemExceptionHandler {
     @ExceptionHandler(WalletInstanceRevokedException.class)
     public ResponseEntity<ProblemDetail> handleRevoked(WalletInstanceRevokedException ex) {
         return problem(HttpStatus.GONE, AuthProblems.INSTANCE_REVOKED);
+    }
+
+    /** Revoking another device with a passkey that is still locked. */
+    @ExceptionHandler(PasskeyLockedException.class)
+    public ResponseEntity<ProblemDetail> handlePasskeyLocked(PasskeyLockedException ex) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(AuthProblems.passkeyLocked(ex.getAvailableAt()));
     }
 
     @ExceptionHandler(RateLimitExceededException.class)

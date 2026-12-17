@@ -1,5 +1,6 @@
 package com.eudistack.ebw.domain.model;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -11,8 +12,14 @@ import java.util.UUID;
  * <p>{@code attestedCredentialData} holds the AAGUID, the credential id and the COSE public
  * key (with its algorithm), as serialized by the WebAuthn library. {@code backupEligible}
  * never changes after registration.
+ *
+ * <p>A passkey added to an account that already had one is locked for {@link #LOCK_DURATION}: until
+ * {@code lockedUntil} it cannot remove other passkeys, revoke other devices nor change emails. The first
+ * passkey of an account, and every passkey that existed before the lock, has {@code lockedUntil} null.
  */
 public class UserPasskey {
+
+    public static final Duration LOCK_DURATION = Duration.ofDays(7);
 
     private final UUID id;
     private final UUID userId;
@@ -30,12 +37,13 @@ public class UserPasskey {
     private final String userAgent;
     private final Instant createdAt;
     private final Instant lastUsedAt;
+    private final Instant lockedUntil;
 
     @SuppressWarnings("java:S107")
     public UserPasskey(UUID id, UUID userId, String credentialId, byte[] attestedCredentialData, UUID aaguid,
                        long signCount, List<String> transports, boolean uvInitialized, boolean backupEligible,
                        boolean backupState, String attestationFormat, boolean prfEnabled, String displayName,
-                       String userAgent, Instant createdAt, Instant lastUsedAt) {
+                       String userAgent, Instant createdAt, Instant lastUsedAt, Instant lockedUntil) {
         this.id = id;
         this.userId = userId;
         this.credentialId = credentialId;
@@ -52,17 +60,35 @@ public class UserPasskey {
         this.userAgent = userAgent;
         this.createdAt = createdAt;
         this.lastUsedAt = lastUsedAt;
+        this.lockedUntil = lockedUntil;
     }
 
-    /** Builds the passkey of a verified registration. */
+    /**
+     * The moment a new passkey gets every power: {@code null} for the first passkey of the account, the lock
+     * period after {@code now} when the account already had one.
+     */
+    public static Instant lockUntilFor(boolean accountHadPasskeys, Instant now) {
+        return accountHadPasskeys ? now.plus(LOCK_DURATION) : null;
+    }
+
+    /**
+     * Builds the passkey of a verified registration.
+     *
+     * @param lockedUntil see {@link #lockUntilFor}; {@code null} when the passkey has every power
+     */
     public static UserPasskey register(UUID userId, VerifiedPasskeyRegistration registration, boolean prfEnabled,
-                                       String displayName, String userAgent) {
+                                       String displayName, String userAgent, Instant lockedUntil) {
         var now = Instant.now();
         return new UserPasskey(UUID.randomUUID(), userId, registration.credentialId(),
                 registration.attestedCredentialData(), registration.aaguid(), registration.signCount(),
                 registration.transports(), registration.uvInitialized(), registration.backupEligible(),
                 registration.backupState(), registration.attestationFormat(), prfEnabled, displayName, userAgent,
-                now, now);
+                now, now, lockedUntil);
+    }
+
+    /** Whether the passkey cannot use its full powers yet at {@code now}. */
+    public boolean isLockedAt(Instant now) {
+        return lockedUntil != null && now.isBefore(lockedUntil);
     }
 
     public UUID getId() { return id; }
@@ -81,4 +107,5 @@ public class UserPasskey {
     public String getUserAgent() { return userAgent; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getLastUsedAt() { return lastUsedAt; }
+    public Instant getLockedUntil() { return lockedUntil; }
 }

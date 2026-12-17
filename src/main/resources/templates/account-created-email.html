@@ -37,8 +37,12 @@
                             <tr>
                                 <td align="left" style="padding: 20px 24px; border: 1px solid #B6CAEC; border-radius: 6px; font-family: 'Blinker', Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.5; color: #000000; text-align: left;">
                                     <p style="margin: 0 0 4px 0; font-size: 16px; font-weight: 700;" th:text="#{email.account-created.question}">¿No has sido tú?</p>
-                                    <p class="break-long" style="margin: 0 0 12px 0; font-size: 14px; overflow-wrap: anywhere;" th:text="${accountCreated} ? #{email.account-created.body(${date}, ${time}, ${deviceName})} : #{email.account-created.added.body(${date}, ${time}, ${deviceName})}">Creaste tu cartera digital el 30/10/2026 a las 10:42, en «iPhone · Safari».</p>
+                                    <p class="break-long" style="margin: 0 0 12px 0; font-size: 14px; overflow-wrap: anywhere;" th:if="${accountCreated}" th:text="#{email.account-created.body(${date}, ${time}, ${deviceName})}">Creaste tu cartera digital el 30/10/2026 a las 10:42, en «iPhone · Safari».</p>
+                                    <p class="break-long" style="margin: 0 0 12px 0; font-size: 14px; overflow-wrap: anywhere;" th:if="${!accountCreated and deviceName != null}" th:text="#{email.account-created.added.body(${date}, ${time}, ${deviceName})}">El 30/10/2026 a las 10:42 se añadió una llave de acceso a tu cartera, en «iPhone · Safari».</p>
+                                    <p class="break-long" style="margin: 0 0 12px 0; font-size: 14px; overflow-wrap: anywhere;" th:if="${!accountCreated and deviceName == null}" th:text="#{email.account-created.added.body-no-device(${date}, ${time})}">El 30/10/2026 a las 10:42 se añadió una llave de acceso a tu cartera.</p>
+                                    <p style="margin: 0 0 12px 0; font-size: 14px;" th:if="${lockDays > 0}" th:text="#{email.account-created.added.lock(${lockDays})}">Durante 7 días, esta llave no puede quitar otras llaves, dispositivos ni correos.</p>
                                     <p style="margin: 0 0 12px 0; font-size: 14px;" th:text="#{email.account-created.hint}">Si has sido tú, no tienes que hacer nada más.</p>
+                                    <p style="margin: 0 0 12px 0; font-size: 14px;" th:if="${!accountCreated}" th:text="#{email.account-created.added.report}">Si no has sido tú, usa el enlace.</p>
                                     <p style="margin: 0; font-size: 14px;">
                                         <a th:href="${disavowalUrl}" href="#" target="_blank" style="color: #2D58A7; font-weight: 600;"
                                            th:text="#{email.account-created.button}">No he sido yo</a>

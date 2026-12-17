@@ -135,6 +135,28 @@ class DisavowOnboardingWorkflowTest {
     }
 
     @Test
+    void disavow_keyAddedByTheHolderToAnAccountWithOtherKeys_removesOnlyThatKeyAndEndsEverySession() {
+        // Arrange: a key added to an account that already had one (requested_by "holder"); the account keeps the others
+        var added = OnboardingDisavowal.issue(HASH, account.getId(), passkeyId, AddedPasskeyNotice.REQUESTED_BY,
+                Instant.parse("2026-12-17T09:42:00Z"), false);
+        when(disavowalRepository.consume(HASH)).thenReturn(Mono.just(added));
+
+        // Act
+        StepVerifier.create(workflow.disavow(TOKEN)).verifyComplete();
+
+        // Assert: every session ends as today (the attacker may hold one), the devices of that key go, only it is deleted
+        verify(refreshTokenRepository).revokeByUserId(account.getId());
+        verify(walletInstanceRevoker).revokeRegisteredWith(passkeyId, account.getId());
+        verify(passkeyRepository).deleteById(passkeyId);
+        verify(passkeyRepository, never()).deleteById(org.mockito.ArgumentMatchers.argThat(id -> !passkeyId.equals(id)));
+        verify(auditService).record("onboarding_disavowal", added.id(), AuthAuditEvents.ONBOARDING_DISAVOWED,
+                account.getId(), Map.of("requested_by", "holder", "passkey_removed", true));
+        var alert = ArgumentCaptor.forClass(OnboardingAlert.class);
+        verify(emailSender).sendOnboardingAlert(eq(CONTACT), alert.capture(), any());
+        assertThat(alert.getValue().accountCreated()).isFalse();
+    }
+
+    @Test
     void disavow_theUndoRunsInOneTransaction() {
         // Act
         StepVerifier.create(workflow.disavow(TOKEN)).verifyComplete();

@@ -29,6 +29,7 @@ public class UserPasskeyEntity implements Persistable<UUID> {
     private String userAgent;
     private Instant createdAt;
     private Instant lastUsedAt;
+    private Instant lockedUntil;
 
     @Transient
     private boolean isNew = false;
@@ -74,4 +75,6 @@ public class UserPasskeyEntity implements Persistable<UUID> {
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
     public Instant getLastUsedAt() { return lastUsedAt; }
     public void setLastUsedAt(Instant lastUsedAt) { this.lastUsedAt = lastUsedAt; }
+    public Instant getLockedUntil() { return lockedUntil; }
+    public void setLockedUntil(Instant lockedUntil) { this.lockedUntil = lockedUntil; }
 }

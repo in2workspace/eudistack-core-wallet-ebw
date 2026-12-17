@@ -34,8 +34,8 @@ class OnboardingAuditIT extends IntegrationTestBase {
     }
 
     @Test
-    void secondPasskey_auditsAccountRecognizedAndOneDeviceNoticeThatCarriesThePasskey() {
-        // EUD-8 AD-11: the new-passkey email goes inside the new-device email of the device registration
+    void secondPasskey_auditsTheNewPasskeyNoticeAtRegistrationAndTheDeviceNoticeApart() {
+        // The new-passkey email goes right after the registration, not inside the new-device email
         var email = "audit-second-" + System.nanoTime() + "@example.com";
         var auth = authClient();
         withDevice(auth.signUp(email, new SoftwareAuthenticator(TEST_ORIGIN)));
@@ -43,7 +43,7 @@ class OnboardingAuditIT extends IntegrationTestBase {
         withDevice(auth.signUp(email, new SoftwareAuthenticator(TEST_ORIGIN)));
 
         assertThat(actions(userId(email))).contains("ACCOUNT_RECOGNIZED", "WALLET_INSTANCE_REGISTERED",
-                "WALLET_INSTANCE_NOTICE_SENT").doesNotContain("NEW_PASSKEY_NOTICE_SENT");
+                "WALLET_INSTANCE_NOTICE_SENT", "NEW_PASSKEY_NOTICE_SENT");
     }
 
     @Test

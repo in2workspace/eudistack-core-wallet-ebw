@@ -20,9 +20,15 @@ public final class TestPasskeys {
 
     /** A passkey with a dummy credential record (not verifiable), for tests that do not run WebAuthn. */
     public static UserPasskey create(UUID userId, String credentialId, String displayName, String userAgent) {
+        return createLockedUntil(userId, credentialId, displayName, userAgent, null);
+    }
+
+    /** As {@link #create}, locked until {@code lockedUntil} ({@code null}: full permissions). */
+    public static UserPasskey createLockedUntil(UUID userId, String credentialId, String displayName,
+                                                String userAgent, Instant lockedUntil) {
         var now = Instant.now();
         return new UserPasskey(UUID.randomUUID(), userId, credentialId, new byte[] {1, 2, 3}, null, 0,
-                List.of("internal"), true, true, true, "none", true, displayName, userAgent, now, now);
+                List.of("internal"), true, true, true, "none", true, displayName, userAgent, now, now, lockedUntil);
     }
 
     public static WalletUser user(String email) {

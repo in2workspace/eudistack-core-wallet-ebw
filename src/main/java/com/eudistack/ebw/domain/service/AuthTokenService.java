@@ -219,11 +219,6 @@ public class AuthTokenService {
         return refreshTokenRepository.findSessionState(sessionId);
     }
 
-    /** The session owes the new-passkey email: a passkey was added to an account that had one (EUD-8 AD-11). */
-    public Mono<Void> markPasskeyNoticePending(UUID sessionId) {
-        return refreshTokenRepository.markPasskeyNoticePending(sessionId);
-    }
-
     /** The session registered the first passkey of its account: the account is new (EUD-15 FR-08). */
     public Mono<Void> markFirstPasskey(UUID sessionId) {
         return refreshTokenRepository.markFirstPasskey(sessionId);

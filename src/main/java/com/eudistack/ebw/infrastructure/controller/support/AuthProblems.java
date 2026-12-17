@@ -4,6 +4,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 
 import java.net.URI;
+import java.time.Instant;
 
 /**
  * RFC 9457 problems of the registration and access API, with the contract error code in
@@ -43,12 +44,26 @@ public final class AuthProblems {
     public static final String INSTANCE_REVOKED = "instance_revoked";
     /** More than 20 instance registrations per account and hour (429). */
     public static final String TOO_MANY_REQUESTS = "too_many_requests";
+    // Passkeys of the account (C4 of the copy of the DoctorID and the wallet account)
+    /** No passkey with that identifier in the account, also when it belongs to another account (404). */
+    public static final String PASSKEY_NOT_FOUND = "passkey_not_found";
+    /** The passkey is the last one of the account (409). */
+    public static final String LAST_PASSKEY = "last_passkey";
+    /** The passkey of the session was added less than 7 days ago to an account that had one (403). */
+    public static final String PASSKEY_LOCKED = "passkey_locked";
     /** Not in the contract: cookie endpoint called without {@code X-Wallet-Request: 1}. */
     public static final String FORBIDDEN = "forbidden";
     /** Not in the contract: server failure, for instance a tenant without {@code ebw.webauthn.rp_id}. */
     public static final String SERVER_ERROR = "server_error";
 
     private AuthProblems() {}
+
+    /** {@code passkey_locked} with {@code availableAt} (RFC 3339, UTC): when the passkey gets full permissions. */
+    public static ProblemDetail passkeyLocked(Instant availableAt) {
+        var problem = of(HttpStatus.FORBIDDEN, PASSKEY_LOCKED);
+        problem.setProperty("availableAt", availableAt.toString());
+        return problem;
+    }
 
     public static ProblemDetail of(HttpStatus status, String type) {
         var problem = ProblemDetail.forStatus(status);

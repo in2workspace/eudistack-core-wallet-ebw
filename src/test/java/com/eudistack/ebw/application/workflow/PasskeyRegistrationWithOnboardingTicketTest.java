@@ -79,6 +79,7 @@ class PasskeyRegistrationWithOnboardingTicketTest {
     @Mock private OnboardingDisavowalRepository disavowalRepository;
 
     @Mock private EmailLocales emailLocales;
+    @Mock private AddedPasskeyNotice addedPasskeyNotice;
     private PasskeyRegistrationWorkflow workflow;
     private byte[] handle;
     private OnboardingPreregistration preregistration;
@@ -97,7 +98,7 @@ class PasskeyRegistrationWithOnboardingTicketTest {
                 disavowalRepository, steps, emailLocales);
         workflow = new PasskeyRegistrationWorkflow(ticketService, userRepository, passkeyRepository, ceremonyRepository,
                 randomGenerator, sessionOpener, authTokenService, emailLocales, auditService, transactionRunner, steps,
-                onboardingRegistration);
+                onboardingRegistration, addedPasskeyNotice);
         handle = new byte[WalletUser.USER_HANDLE_LENGTH];
         Arrays.fill(handle, (byte) 7);
         preregistration = withHandle(OnboardingPreregistration.create("h", EMAIL, null, "portal-machine.example.org",
@@ -198,7 +199,6 @@ class PasskeyRegistrationWithOnboardingTicketTest {
         assertThat(row.getValue().passkeyId()).isNotNull();
         assertThat(row.getValue().accountCreated()).isTrue();
         // EUD-15 FR-08: the new-account email goes when the first device is registered, not here
-        verify(authTokenService, never()).markPasskeyNoticePending(any());
         verify(sessionOpener).markFirstPasskey(session.sessionId());
     }
 

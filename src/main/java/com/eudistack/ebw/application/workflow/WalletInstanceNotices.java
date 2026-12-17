@@ -70,7 +70,11 @@ public class WalletInstanceNotices {
         return onboardingNotice.notify(passkeyId, instance.displayName());
     }
 
-    /** The new-passkey email: a session that added a passkey bound to an existing device, or ended without one. */
+    /**
+     * The new-passkey email, without the "it was not me" link: a tenant without {@code ebw.wallet_url} gets it right
+     * after the registration ({@link AddedPasskeyNotice}), and a session marked before the lock existed gets it when
+     * it binds to a device or ends.
+     */
     public Mono<Void> passkeyAdded(WalletUser user, UUID passkeyId, Instant addedAt) {
         return walletLinks.devices().map(Optional::of).defaultIfEmpty(Optional.empty())
                 .flatMap(devicesUrl -> emailLocales.ofHolder(user)
