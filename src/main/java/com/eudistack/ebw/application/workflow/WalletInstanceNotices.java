@@ -43,10 +43,12 @@ public class WalletInstanceNotices {
     private final AuditService auditService;
     private final NotifyOnboardingAccountCreatedWorkflow onboardingNotice;
     private final AccountEmailRepository accountEmailRepository;
+    private final DisavowalLinks disavowalLinks;
 
     public WalletInstanceNotices(EmailSender emailSender, EmailLocales emailLocales, WalletLinks walletLinks,
                                  AuditService auditService, NotifyOnboardingAccountCreatedWorkflow onboardingNotice,
-                                 AccountEmailRepository accountEmailRepository) {
+                                 AccountEmailRepository accountEmailRepository, DisavowalLinks disavowalLinks) {
+        this.disavowalLinks = disavowalLinks;
         this.emailSender = emailSender;
         this.emailLocales = emailLocales;
         this.walletLinks = walletLinks;
@@ -126,10 +128,16 @@ public class WalletInstanceNotices {
                 return emailSender.sendAccountCompleteNotice(user.getEmail(),
                         new AccountCompleteNotice(instance.createdAt(), instance.displayName()), locale);
             }
-            return walletLinks.devices().map(Optional::of).defaultIfEmpty(Optional.empty())
-                    .flatMap(devicesUrl -> emailSender.sendNewDeviceNotice(user.getEmail(),
+            // The link undoes only this device, so an email that also says a passkey was added goes without it.
+            var deviceLink = registration.passkeyAdded()
+                    ? Mono.just(Optional.<DisavowalLinks.Link>empty())
+                    : disavowalLinks.forDevice(user.getId(), instance.id(), instance.createdAt());
+            return Mono.zip(walletLinks.devices().map(Optional::of).defaultIfEmpty(Optional.empty()), deviceLink)
+                    .flatMap(links -> emailSender.sendNewDeviceNotice(user.getEmail(),
                             new NewDeviceNotice(instance.createdAt(), instance.displayName(),
-                                    registration.passkeyAdded(), devicesUrl.orElse(null)), locale));
+                                    registration.passkeyAdded(), links.getT1().orElse(null),
+                                    links.getT2().map(DisavowalLinks.Link::url).orElse(null),
+                                    links.getT2().map(DisavowalLinks.Link::expiresAt).orElse(null)), locale));
         });
     }
 

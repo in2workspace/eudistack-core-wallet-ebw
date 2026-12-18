@@ -233,7 +233,8 @@ public class RegisterOnboardingPasskeyWorkflow {
                 : Mono.<Void>empty();
         var emailNotice = stored.binding().addedEmail() == null
                 ? Mono.<Void>empty()
-                : accountEmailNotices.added(stored.user(), stored.binding().addedEmail().email());
+                : accountEmailNotices.added(stored.user(), stored.binding().addedEmail().id(),
+                        stored.binding().addedEmail().email());
         return keyNotice.then(emailNotice);
     }
 

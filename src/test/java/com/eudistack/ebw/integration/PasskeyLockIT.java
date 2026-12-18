@@ -474,7 +474,8 @@ class PasskeyLockIT extends IntegrationTestBase {
         assertThat(withUrl.count("passkey_prf_salt WHERE holder_id = '" + userId + "' AND passkey_id IS NULL"))
                 .isEqualTo(1);
         assertThat(withUrl.count("refresh_token WHERE passkey_id = '" + keys.added().passkeyId() + "'")).isZero();
-        assertThat(withUrl.count("onboarding_disavowal WHERE user_id = '" + userId + "' AND passkey_id IS NULL"))
+        assertThat(withUrl.count("onboarding_disavowal WHERE user_id = '" + userId
+                + "' AND kind = 'PASSKEY' AND passkey_id IS NULL"))
                 .isEqualTo(1);
     }
 
@@ -532,7 +533,7 @@ class PasskeyLockIT extends IntegrationTestBase {
         var token = notice.getValue().disavowalUrl().substring(notice.getValue().disavowalUrl().indexOf('#') + 1);
 
         withUrl.web.post().uri("/api/v1/auth/onboarding-tickets/disavowals").bodyValue(Map.of("token", token))
-                .exchange().expectStatus().isNoContent();
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$.undone").isEqualTo("PASSKEY");
 
         assertThat(withUrl.count("user_passkey WHERE id = '" + added.passkeyId() + "'")).isZero();
         assertThat(withUrl.count("user_passkey WHERE id = '" + old.passkeyId() + "'")).isEqualTo(1);

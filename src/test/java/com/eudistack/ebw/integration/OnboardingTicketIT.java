@@ -488,7 +488,7 @@ class OnboardingTicketIT extends IntegrationTestBase {
         when(emailSender.sendOnboardingAlert(anyString(), any(), any())).thenReturn(Mono.empty());
 
         // Act
-        disavow(token).expectStatus().isNoContent();
+        disavow(token).expectStatus().isOk();
 
         // Assert
         var user = "(SELECT id FROM " + TEST_TENANT + "_business_wallet.wallet_user WHERE email = '" + email + "')";
@@ -515,6 +515,148 @@ class OnboardingTicketIT extends IntegrationTestBase {
         disavow(token).expectStatus().isUnauthorized();
         assertThat(countInTestTenant("user_passkey WHERE user_id = (SELECT id FROM " + TEST_TENANT
                 + "_business_wallet.wallet_user WHERE email = '" + email + "')")).isEqualTo(1);
+    }
+
+    /** A "it was not me" row of {@code kind} for the account, with a token; {@code targetColumn} may be null (PASSKEY). */
+    private String disavowalRow(String email, String kind, String targetColumn, String targetId) {
+        var token = "nm" + System.nanoTime() + "abcdefghijklmnopqrstuvwxyz";
+        var schema = TEST_TENANT + "_business_wallet";
+        try (Connection conn = DriverManager.getConnection(postgres.getJdbcUrl(), "test", "test")) {
+            var inserted = conn.createStatement().executeUpdate("INSERT INTO " + schema + ".onboarding_disavowal"
+                    + " (id, token_hash, user_id, requested_by, registered_at, account_created, expires_at, kind"
+                    + (targetColumn == null ? "" : ", " + targetColumn) + ")"
+                    + " SELECT gen_random_uuid(), '" + sha256(token) + "', u.id, 'holder', now(), false,"
+                    + " now() + interval '7 days', '" + kind + "'" + (targetId == null ? "" : ", '" + targetId + "'")
+                    + " FROM " + schema + ".wallet_user u WHERE u.email = '" + email + "'");
+            assertThat(inserted).isEqualTo(1);
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
+        return token;
+    }
+
+    private static String stringOf(String query) {
+        try (Connection conn = DriverManager.getConnection(postgres.getJdbcUrl(), "test", "test");
+             var statement = conn.createStatement()) {
+            statement.execute("SET search_path TO " + TEST_TENANT + "_business_wallet");
+            try (var result = statement.executeQuery(query)) {
+                result.next();
+                return result.getString(1);
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String addEmailToAccount(String email, String added) {
+        var id = UUID.randomUUID().toString();
+        sql("INSERT INTO wallet_user_email (id, user_id, email) SELECT '" + id + "', id, '" + added
+                + "' FROM wallet_user WHERE email = '" + email + "'");
+        return id;
+    }
+
+    @Test
+    void disavow_emailLink_removesOnlyThatEmailAndKeepsPasskeysAndSessions() {
+        // Arrange: D2, the notice of an added email
+        var email = email("notmemail");
+        var session = authClient().signUp(email, new SoftwareAuthenticator(TEST_ORIGIN));
+        var added = email("addedaddress");
+        var addedId = addEmailToAccount(email, added);
+        var token = disavowalRow(email, "EMAIL", "target_email_id", addedId);
+        when(emailSender.sendOnboardingAlert(anyString(), any(), any())).thenReturn(Mono.empty());
+
+        // Act
+        disavow(token).expectStatus().isOk().expectBody().jsonPath("$.undone").isEqualTo("EMAIL");
+
+        // Assert: nothing else changes
+        assertThat(countInTestTenant("wallet_user_email WHERE email = '" + added + "'")).isZero();
+        assertThat(countInTestTenant("user_passkey WHERE user_id = " + userOf(email))).isEqualTo(1);
+        assertThat(countInTestTenant("refresh_token WHERE user_id = " + userOf(email) + " AND revoked = false"))
+                .isPositive();
+        assertThat(countInTestTenant("audit_log WHERE action = 'ONBOARDING_DISAVOWED' AND actor_id = "
+                + userOf(email))).isEqualTo(1);
+        assertThat(session.accessToken()).isNotBlank();
+        disavow(token).expectStatus().isUnauthorized();
+    }
+
+    @Test
+    void disavow_emailLinkOfTheNoticesEmail_keepsIt() {
+        // Arrange
+        var email = email("notmenotices");
+        authClient().signUp(email, new SoftwareAuthenticator(TEST_ORIGIN));
+        // The account creation stores the row of its notices email, or the first read of the list does
+        sql("INSERT INTO wallet_user_email (id, user_id, email) SELECT gen_random_uuid(), id, email FROM wallet_user"
+                + " WHERE email = '" + email + "' ON CONFLICT DO NOTHING");
+        var noticesRowId = stringOf("SELECT id FROM wallet_user_email WHERE email = '" + email + "'");
+        var token = disavowalRow(email, "EMAIL", "target_email_id", noticesRowId);
+        when(emailSender.sendOnboardingAlert(anyString(), any(), any())).thenReturn(Mono.empty());
+
+        // Act
+        disavow(token).expectStatus().isOk().expectBody().jsonPath("$.undone").isEqualTo("EMAIL");
+
+        // Assert
+        assertThat(countInTestTenant("wallet_user_email WHERE id = '" + noticesRowId + "'")).isEqualTo(1);
+    }
+
+    @Test
+    void disavow_emailRemovedByTheHolderFirst_theLinkGoesWithIt() {
+        // Arrange: ON DELETE CASCADE, nothing left to undo
+        var email = email("notmegone");
+        authClient().signUp(email, new SoftwareAuthenticator(TEST_ORIGIN));
+        var addedId = addEmailToAccount(email, email("goneaddress"));
+        var token = disavowalRow(email, "EMAIL", "target_email_id", addedId);
+        sql("DELETE FROM wallet_user_email WHERE id = '" + addedId + "'");
+
+        // Act + Assert
+        disavow(token).expectStatus().isUnauthorized();
+    }
+
+    @Test
+    void disavow_deviceLink_revokesOnlyThatInstanceAndItsSessions() {
+        // Arrange: D2, the notice of a new device
+        var email = email("notmedevice");
+        var first = authClient().signUp(email, new SoftwareAuthenticator(TEST_ORIGIN));
+        var instanceId = registerDevice(first.accessToken(), "Other phone");
+        var token = disavowalRow(email, "DEVICE", "target_wallet_instance_id", instanceId);
+        when(emailSender.sendOnboardingAlert(anyString(), any(), any())).thenReturn(Mono.empty());
+
+        // Act
+        disavow(token).expectStatus().isOk().expectBody().jsonPath("$.undone").isEqualTo("DEVICE");
+
+        // Assert: that instance is revoked as DISAVOWAL and its sessions end; the passkey stays
+        assertThat(countInTestTenant("wallet_instance WHERE id = '" + instanceId
+                + "' AND status = 'REVOKED' AND revoked_by = 'DISAVOWAL'")).isEqualTo(1);
+        assertThat(countInTestTenant("refresh_token WHERE wallet_instance_id = '" + instanceId
+                + "' AND revoked = false")).isZero();
+        assertThat(countInTestTenant("user_passkey WHERE user_id = " + userOf(email))).isEqualTo(1);
+        assertThat(countInTestTenant("wallet_user_email WHERE user_id = " + userOf(email))).isLessThanOrEqualTo(1);
+    }
+
+    @Test
+    void disavow_passkeyLink_deletesTheAttestationsObtainedWithThatPasskeyAndOnlyThose() {
+        // Arrange: D2, the copy saved with the passkey goes at once
+        var email = email("notmecopies");
+        var token = disavowalTokenFor(email, "now() + interval '7 days'");
+        var copyOfPasskey = UUID.randomUUID();
+        var copyOfAnother = UUID.randomUUID();
+        for (var id : List.of(copyOfPasskey, copyOfAnother)) {
+            sql("INSERT INTO wallet_credential (id, user_id, credential_raw, format, credential_config_id, kid,"
+                    + " credential_type, issuer, issuance_date, status, passkey_id, bound, custody_mode)"
+                    + " SELECT '" + id + "', u.id, 'raw', 'jwt_vc_json', 'cfg', 'kid', 'TestCredential',"
+                    + " 'https://issuer.example', now(), 'VALID', "
+                    + (id.equals(copyOfPasskey) ? "(SELECT id FROM user_passkey WHERE user_id = u.id)" : "NULL")
+                    + ", true, 'passkey' FROM wallet_user u WHERE u.email = '" + email + "'");
+        }
+        when(emailSender.sendOnboardingAlert(anyString(), any(), any())).thenReturn(Mono.empty());
+
+        // Act
+        disavow(token).expectStatus().isOk().expectBody().jsonPath("$.undone").isEqualTo("PASSKEY");
+
+        // Assert
+        assertThat(countInTestTenant("wallet_credential WHERE id = '" + copyOfPasskey + "'")).isZero();
+        assertThat(countInTestTenant("wallet_credential WHERE id = '" + copyOfAnother + "'")).isEqualTo(1);
+        assertThat(countInTestTenant("audit_log WHERE action = 'DELETED' AND entity_id = '" + copyOfPasskey + "'"))
+                .isEqualTo(1);
     }
 
     // ------------------------------------------------------------------ passkey registration with a ticket
@@ -595,7 +737,7 @@ class OnboardingTicketIT extends IntegrationTestBase {
         assertThat(notices.get(0).accountCreated()).isFalse();
 
         // And "it was not me" removes that passkey and alerts the security contact with the "added" variant
-        disavow(tokenOf(notices.get(0))).expectStatus().isNoContent();
+        disavow(tokenOf(notices.get(0))).expectStatus().isOk();
         assertThat(countInTestTenant("user_passkey WHERE user_id = " + userOf(email))).isZero();
         // EUD-15 FR-19, AC-19: the devices registered with that passkey are revoked
         assertThat(countInTestTenant("wallet_instance WHERE user_id = " + userOf(email)
@@ -698,7 +840,7 @@ class OnboardingTicketIT extends IntegrationTestBase {
         var email = email("again");
         withDevice(authClient().registerPasskey(registrationTicketOf(ticketFor(email, TEST_TENANT), TEST_TENANT),
                 new SoftwareAuthenticator(TEST_ORIGIN)));
-        disavow(tokenOf(notices.get(0))).expectStatus().isNoContent();
+        disavow(tokenOf(notices.get(0))).expectStatus().isOk();
         assertThat(countInTestTenant("user_passkey WHERE user_id = " + userOf(email))).isZero();
 
         // Act
@@ -711,7 +853,7 @@ class OnboardingTicketIT extends IntegrationTestBase {
         assertThat(notices.get(1).accountCreated()).isFalse();
         assertThat(tokenOf(notices.get(1))).isNotEqualTo(tokenOf(notices.get(0)));
         assertThat(countInTestTenant("wallet_user WHERE email = '" + email + "'")).isEqualTo(1);
-        disavow(tokenOf(notices.get(1))).expectStatus().isNoContent();
+        disavow(tokenOf(notices.get(1))).expectStatus().isOk();
         assertThat(countInTestTenant("user_passkey WHERE user_id = " + userOf(email))).isZero();
     }
 
@@ -745,7 +887,7 @@ class OnboardingTicketIT extends IntegrationTestBase {
         assertThat(link).startsWith(WALLET_URL + "/not-me#");
 
         // And the link works
-        disavow(link.substring(link.indexOf('#') + 1)).expectStatus().isNoContent();
+        disavow(link.substring(link.indexOf('#') + 1)).expectStatus().isOk();
         assertThat(countInTestTenant("user_passkey WHERE user_id = " + userOf(email))).isZero();
     }
 
@@ -908,7 +1050,7 @@ class OnboardingTicketIT extends IntegrationTestBase {
                 .thenReturn(Mono.error(new IllegalStateException("smtp down")));
 
         // Act
-        disavow(token).expectStatus().isNoContent();
+        disavow(token).expectStatus().isOk();
 
         // Assert
         var user = userOf(email);
@@ -935,7 +1077,7 @@ class OnboardingTicketIT extends IntegrationTestBase {
         var disavowalToken = link.substring(link.indexOf('#') + 1);
 
         // Act
-        disavow(disavowalToken).expectStatus().isNoContent();
+        disavow(disavowalToken).expectStatus().isOk();
 
         // Assert: the events of the trail
         var ofThisRun = "audit_log WHERE created_at >= '" + since + "'";

@@ -538,7 +538,7 @@ class OnboardingPersonIT extends IntegrationTestBase {
         assertThat(on.personOf(email)).isNull();
         assertThat(on.count("onboarding_disavowal WHERE passkey_id = '" + session.passkeyId()
                 + "' AND NOT person_ref_bound")).isEqualTo(1);
-        on.disavow(on.disavowalToken()).expectStatus().isNoContent();
+        on.disavow(on.disavowalToken()).expectStatus().isOk();
         assertThat(on.personOf(email)).isNull();
         assertThat(on.count("user_passkey WHERE id = '" + session.passkeyId() + "'")).isZero();
         assertThat(on.count("user_passkey WHERE user_id = '" + on.userId(email) + "'")).isEqualTo(1);
@@ -560,7 +560,7 @@ class OnboardingPersonIT extends IntegrationTestBase {
         assertThat(on.hasEmail(owner, added)).isTrue();
         assertThat(on.count("onboarding_disavowal WHERE passkey_id = '" + session.passkeyId()
                 + "' AND bound_email_id IS NOT NULL")).isEqualTo(1);
-        on.disavow(on.disavowalToken()).expectStatus().isNoContent();
+        on.disavow(on.disavowalToken()).expectStatus().isOk();
 
         assertThat(on.count("wallet_user_email WHERE email = '" + added + "'")).isZero();
         assertThat(on.count("wallet_user WHERE email = '" + owner + "'")).isEqualTo(1);
@@ -594,7 +594,7 @@ class OnboardingPersonIT extends IntegrationTestBase {
         on.web.post().uri("/api/v1/wallet-instances")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + first.accessToken())
                 .bodyValue(Map.of("displayName", "Mac", "deviceType", "desktop")).exchange().expectStatus().isCreated();
-        on.disavow(on.disavowalToken()).expectStatus().isNoContent();
+        on.disavow(on.disavowalToken()).expectStatus().isOk();
         assertThat(on.count("user_passkey WHERE user_id = '" + on.userId(email) + "'")).isZero();
 
         var session = on.auth.signUp(email, on.authenticator());

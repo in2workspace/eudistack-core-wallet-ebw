@@ -188,7 +188,7 @@ public class AccountEmailsWorkflow {
                         verification.getId(), AuthAuditEvents.EMAIL_CODE_VERIFIED, session.userId(), Map.of()))
                 .then(Mono.defer(() -> transactionRunner.inTransaction(store(session, email))))
                 .flatMap(stored -> stored.added().created()
-                        ? notices.added(stored.user(), email).thenReturn(stored.added())
+                        ? notices.added(stored.user(), stored.added().entry().email().id(), email).thenReturn(stored.added())
                         : Mono.just(stored.added()))
                 .flatMap(added -> emailRateLimiter.resetForEmail(email).thenReturn(added));
     }

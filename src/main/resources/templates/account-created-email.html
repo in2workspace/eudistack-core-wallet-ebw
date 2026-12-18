@@ -48,6 +48,7 @@
                                            th:text="#{email.account-created.button}">No he sido yo</a>
                                         <span th:text="#{email.account-created.expiry(${linkExpiresAt})}">El enlace caduca el 06/11/2026.</span>
                                     </p>
+                                    <p style="margin: 12px 0 0 0; font-size: 14px;" th:text="#{email.not-me.issuer}">Si no has pedido una copia de una credencial, pide a su emisor que la revoque.</p>
                                 </td>
                             </tr>
                         </table>

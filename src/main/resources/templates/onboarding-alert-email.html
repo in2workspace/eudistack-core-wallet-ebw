@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org" th:lang="${#locale.language}" lang="es">
-<head th:replace="~{fragments/email-layout :: head(title=${accountCreated} ? #{email.onboarding-alert.subject} : #{email.onboarding-alert.added.subject})}">
+<head th:replace="~{fragments/email-layout :: head(title=#{${subjectKey}})}">
     <title>Alta de wallet no reconocida</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #ffffff; font-family: 'Blinker', Arial, Helvetica, sans-serif;">
@@ -14,9 +14,9 @@
                      default language (FR-38). Without the system that requested the ticket (EUD-315 P12, design 1.4.0). -->
                 <tr>
                     <td align="center" style="padding: 12px 40px 32px 40px; font-family: 'Blinker', Arial, Helvetica, sans-serif; font-size: 16px; line-height: 1.5; color: #000000; text-align: center;">
-                        <p style="margin: 0 0 16px 0; font-size: 14px; font-weight: 400;" th:text="${accountCreated} ? #{email.onboarding-alert.body(${maskedEmail})} : #{email.onboarding-alert.added.body(${maskedEmail})}">El titular de a***@dominio.es ha indicado que no creó su cartera.</p>
-                        <p style="margin: 0 0 24px 0; font-size: 14px; font-weight: 400;" th:text="${accountCreated} ? #{email.onboarding-alert.registered(${registeredAt})} : #{email.onboarding-alert.added.registered(${registeredAt})}">Alta: 30/10/2026 10:42</p>
-                        <p style="margin: 0; font-size: 14px; font-weight: 400; color: #000000;" th:text="#{email.onboarding-alert.actions}">Se han cerrado sus sesiones, quitado la llave de acceso y el acceso a los dispositivos de esa alta.</p>
+                        <p style="margin: 0 0 16px 0; font-size: 14px; font-weight: 400;" th:text="#{${bodyKey}(${maskedEmail})}">El titular de a***@dominio.es ha indicado que no creó su cartera.</p>
+                        <p style="margin: 0 0 24px 0; font-size: 14px; font-weight: 400;" th:text="#{${registeredKey}(${registeredAt})}">Alta: 30/10/2026 10:42</p>
+                        <p style="margin: 0; font-size: 14px; font-weight: 400; color: #000000;" th:text="#{${actionsKey}}">Se han cerrado sus sesiones, quitado la llave de acceso y el acceso a los dispositivos de esa alta.</p>
                     </td>
                 </tr>
 

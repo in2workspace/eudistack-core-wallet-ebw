@@ -15,6 +15,7 @@
                     <td align="center" style="padding: 12px 40px 32px 40px; font-family: 'Blinker', Arial, Helvetica, sans-serif; font-size: 16px; line-height: 1.5; color: #000000; text-align: center;">
                         <p class="break-long" style="margin: 0 0 16px 0; font-size: 14px; font-weight: 400; overflow-wrap: anywhere;" th:text="#{${bodyKey}(${date}, ${time}, ${maskedEmail})}">El 30/10/2026 a las 10:42 se añadió la dirección a***@example.org a tu cartera.</p>
                         <p style="margin: 0; font-size: 14px; font-weight: 400;" th:text="#{${hintKey}}">Si has sido tú, no tienes que hacer nada.</p>
+                        <th:block th:if="${disavowalUrl != null}"><th:block th:replace="~{fragments/not-me-link :: link(${disavowalUrl}, ${linkExpiresAt})}"></th:block></th:block>
                     </td>
                 </tr>
 

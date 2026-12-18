@@ -267,7 +267,7 @@ public class PasskeyAuthenticationWorkflow {
     private Mono<Void> noticeOfAddedEmail(WalletUser user, PersonBinding.Result binding) {
         return binding.addedEmail() == null
                 ? Mono.empty()
-                : accountEmailNotices.added(user, binding.addedEmail().email());
+                : accountEmailNotices.added(user, binding.addedEmail().id(), binding.addedEmail().email());
     }
 
     private Mono<Void> auditRejection(UUID ceremonyId, UserPasskey passkey, Throwable e) {

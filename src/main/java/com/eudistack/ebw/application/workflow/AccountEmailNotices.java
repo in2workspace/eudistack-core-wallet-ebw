@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * The notices of a change in the emails of the account, in the language of the account. Every notice goes to ALL
@@ -37,23 +38,31 @@ public class AccountEmailNotices {
     private final EmailLocales emailLocales;
     private final AuditService auditService;
     private final AccountEmailRepository accountEmailRepository;
+    private final DisavowalLinks disavowalLinks;
 
     public AccountEmailNotices(EmailSender emailSender, EmailLocales emailLocales, AuditService auditService,
-                               AccountEmailRepository accountEmailRepository) {
+                               AccountEmailRepository accountEmailRepository, DisavowalLinks disavowalLinks) {
+        this.disavowalLinks = disavowalLinks;
         this.emailSender = emailSender;
         this.emailLocales = emailLocales;
         this.auditService = auditService;
         this.accountEmailRepository = accountEmailRepository;
     }
 
-    /** To every email of the account but the new one: {@code added} was added to the account. */
-    public Mono<Void> added(WalletUser user, String added) {
-        return addressesOf(user, added).flatMap(to -> sendAll(user, to, Kind.ADDED, added));
+    /**
+     * To every email of the account but the new one: {@code added} was added to the account. With the "it was not
+     * me" link that removes {@code emailId}, if the tenant has a {@code ebw.wallet_url}: one link for all the
+     * addresses, never sent to the new one.
+     */
+    public Mono<Void> added(WalletUser user, UUID emailId, String added) {
+        return disavowalLinks.forEmail(user.getId(), emailId, Instant.now())
+                .flatMap(link -> addressesOf(user, added)
+                        .flatMap(to -> sendAll(user, to, Kind.ADDED, added, link.orElse(null))));
     }
 
     /** To every email that remains: {@code removed} was removed from the account. */
     public Mono<Void> removed(WalletUser user, String removed) {
-        return addressesOf(user, removed).flatMap(to -> sendAll(user, to, Kind.REMOVED, removed));
+        return addressesOf(user, removed).flatMap(to -> sendAll(user, to, Kind.REMOVED, removed, null));
     }
 
     /**
@@ -87,14 +96,20 @@ public class AccountEmailNotices {
                 });
     }
 
-    private Mono<Void> sendAll(WalletUser user, List<String> addresses, Kind kind, String other) {
-        return Flux.fromIterable(addresses).concatMap(to -> send(user, to, kind, other)).then();
+    private Mono<Void> sendAll(WalletUser user, List<String> addresses, Kind kind, String other,
+                               DisavowalLinks.Link link) {
+        return Flux.fromIterable(addresses).concatMap(to -> send(user, to, kind, other, link)).then();
     }
 
     private Mono<Void> send(WalletUser user, String to, Kind kind, String other) {
+        return send(user, to, kind, other, null);
+    }
+
+    private Mono<Void> send(WalletUser user, String to, Kind kind, String other, DisavowalLinks.Link link) {
         return emailLocales.ofHolder(user)
                 .flatMap(locale -> emailSender.sendAccountEmailNotice(to,
-                        new AccountEmailNotice(kind, OnboardingAlert.mask(other), Instant.now()), locale))
+                        new AccountEmailNotice(kind, OnboardingAlert.mask(other), Instant.now(),
+                                link == null ? null : link.url(), link == null ? null : link.expiresAt()), locale))
                 .timeout(NOTICE_TIMEOUT)
                 .then(auditService.record(AuthAuditEvents.ENTITY_USER, user.getId(),
                         AuthAuditEvents.ACCOUNT_EMAIL_NOTICE_SENT, user.getId(), Map.of("kind", kind.name())))

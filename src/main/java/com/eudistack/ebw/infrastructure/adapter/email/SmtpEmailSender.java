@@ -7,6 +7,7 @@ import com.eudistack.ebw.domain.model.EmailLanguage;
 import com.eudistack.ebw.domain.model.NewDeviceNotice;
 import com.eudistack.ebw.domain.model.NewPasskeyNotice;
 import com.eudistack.ebw.domain.model.OnboardingAlert;
+import com.eudistack.ebw.domain.model.OnboardingDisavowal;
 import com.eudistack.ebw.domain.service.EmailSettingsService;
 import com.eudistack.ebw.domain.model.ReactorContextKeys;
 import com.eudistack.ebw.domain.model.audit.ExternalSystemTarget;
@@ -34,6 +35,7 @@ import reactor.core.scheduler.Schedulers;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
@@ -50,8 +52,6 @@ public class SmtpEmailSender implements EmailSender {
     private static final String NEW_PASSKEY_TEMPLATE = "new-passkey-email";
     private static final String NEW_PASSKEY_SUBJECT_KEY = "email.new-passkey.subject";
     private static final String ONBOARDING_ALERT_TEMPLATE = "onboarding-alert-email";
-    private static final String ONBOARDING_ALERT_SUBJECT_KEY = "email.onboarding-alert.subject";
-    private static final String ONBOARDING_ALERT_ADDED_SUBJECT_KEY = "email.onboarding-alert.added.subject";
     private static final String ACCOUNT_CREATED_TEMPLATE = "account-created-email";
     private static final String ACCOUNT_CREATED_SUBJECT_KEY = "email.account-created.subject";
     private static final String ACCOUNT_CREATED_ADDED_SUBJECT_KEY = "email.account-created.added.subject";
@@ -123,12 +123,21 @@ public class SmtpEmailSender implements EmailSender {
 
     @Override
     public Mono<Void> sendOnboardingAlert(String securityContact, OnboardingAlert alert, Locale locale) {
-        var subjectKey = alert.accountCreated() ? ONBOARDING_ALERT_SUBJECT_KEY : ONBOARDING_ALERT_ADDED_SUBJECT_KEY;
-        return sendBranded(securityContact, ONBOARDING_ALERT_TEMPLATE, subjectKey, zone -> Map.of(
+        // The keys of the text: the passkey one chooses by whether the account was created; the others have their own.
+        var prefix = switch (alert.kind()) {
+            case EMAIL -> "email.onboarding-alert.email";
+            case DEVICE -> "email.onboarding-alert.device";
+            case PASSKEY -> alert.accountCreated() ? "email.onboarding-alert" : "email.onboarding-alert.added";
+        };
+        return sendBranded(securityContact, ONBOARDING_ALERT_TEMPLATE, prefix + ".subject", zone -> Map.of(
                 "maskedEmail", alert.maskedEmail(),
                 "registeredAt", EMAIL_DATE.format(alert.registeredAt().atZone(zone)) + " "
                         + EMAIL_TIME.format(alert.registeredAt().atZone(zone)),
-                "accountCreated", alert.accountCreated()), locale);
+                "subjectKey", prefix + ".subject",
+                "bodyKey", prefix + ".body",
+                "registeredKey", prefix + ".registered",
+                "actionsKey", alert.kind() == OnboardingDisavowal.Kind.PASSKEY
+                        ? "email.onboarding-alert.actions" : prefix + ".actions"), locale);
     }
 
     @Override
@@ -154,11 +163,12 @@ public class SmtpEmailSender implements EmailSender {
 
     @Override
     public Mono<Void> sendNewDeviceNotice(String email, NewDeviceNotice notice, Locale locale) {
-        return sendBranded(email, NEW_DEVICE_TEMPLATE, NEW_DEVICE_SUBJECT_KEY, zone -> withOptional(Map.of(
+        return sendBranded(email, NEW_DEVICE_TEMPLATE, NEW_DEVICE_SUBJECT_KEY, zone -> withDisavowal(withOptional(Map.of(
                 DATE, EMAIL_DATE.format(notice.registeredAt().atZone(zone)),
                 TIME, EMAIL_TIME.format(notice.registeredAt().atZone(zone)),
                 DEVICE_NAME, notice.deviceName(),
-                "passkeyAdded", notice.passkeyAdded()), DEVICES_URL, notice.devicesUrl()), locale);
+                "passkeyAdded", notice.passkeyAdded()), DEVICES_URL, notice.devicesUrl()),
+                notice.disavowalUrl(), notice.linkExpiresAt(), zone), locale);
     }
 
     @Override
@@ -170,13 +180,25 @@ public class SmtpEmailSender implements EmailSender {
             case NOTICES_PREVIOUS -> "notices-previous";
             case NOTICES_CHANGED -> "notices-changed";
         };
-        return sendBranded(email, ACCOUNT_EMAIL_TEMPLATE, prefix + ".subject", zone -> Map.of(
+        return sendBranded(email, ACCOUNT_EMAIL_TEMPLATE, prefix + ".subject", zone -> withDisavowal(Map.of(
                 "subjectKey", prefix + ".subject",
                 "bodyKey", prefix + ".body",
                 "hintKey", prefix + ".hint",
                 DATE, EMAIL_DATE.format(notice.at().atZone(zone)),
                 TIME, EMAIL_TIME.format(notice.at().atZone(zone)),
-                "maskedEmail", notice.maskedEmail()), locale);
+                "maskedEmail", notice.maskedEmail()), notice.disavowalUrl(), notice.linkExpiresAt(), zone), locale);
+    }
+
+    /** The "it was not me" link and its expiry, only when the notice has a link. */
+    private static Map<String, Object> withDisavowal(Map<String, Object> variables, String disavowalUrl,
+                                                     Instant linkExpiresAt, ZoneId zone) {
+        if (disavowalUrl == null) {
+            return variables;
+        }
+        var all = new HashMap<>(variables);
+        all.put("disavowalUrl", disavowalUrl);
+        all.put("linkExpiresAt", EMAIL_DATE.format(linkExpiresAt.atZone(zone)));
+        return all;
     }
 
     /** {@code Map.of} rejects nulls: an optional variable is only added when it has a value. */

@@ -74,6 +74,12 @@ public class WalletCredentialR2dbcRepository implements WalletCredentialReposito
     }
 
     @Override
+    public Flux<WalletCredential> findByUserIdAndPasskeyId(UUID userId, UUID passkeyId) {
+        return springRepository.findByUserIdAndPasskeyId(userId, passkeyId)
+                .map(CredentialMapper::toDomain);
+    }
+
+    @Override
     public Mono<Boolean> deleteIfExists(UUID id) {
         return springRepository.deleteRowById(id).map(rows -> rows > 0);
     }
