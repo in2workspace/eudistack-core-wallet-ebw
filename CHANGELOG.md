@@ -7,18 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added (hotfix/cgcom-ux-improvements, pending client approval)
+### Added (hotfix/cgcom-ux-improvements, version 2.6.0, pending client approval)
 
 - **The requesting system can see and withdraw its onboarding ticket**: `POST /onboarding-tickets` also answers `ticketId` (the id of the pre-registration; not a secret, no access). `GET /onboarding-tickets/{ticketId}` answers `{"status":"pending"|"opened"}` and `DELETE /onboarding-tickets/{ticketId}` withdraws it in one atomic `DELETE` only if it is not redeemed and not expired: `204` withdrawn, `409 ticket_opened` if the holder opened it, `404 ticket_not_found` in any other case. Both routes use the same system token and tenant as the request, and only see the tickets that same system requested (another system, another tenant, an unknown, malformed or expired-unopened id: the same `404`). Audit event `ONBOARDING_TICKET_WITHDRAWN` (id and system only).
 
-### Changed (hotfix/cgcom-ux-improvements, pending client approval)
+### Changed (hotfix/cgcom-ux-improvements, version 2.6.0, pending client approval)
 
 - **Passkey registration prefers this device**: the `hints` of `POST /auth/passkeys/registration/options` are now `client-device`, `hybrid`, `security-key` (were `hybrid` first). With cross-device first, Chromium opened the phone QR picker and users did not know they had to go back to use this computer. The phone stays in the list, second. Same order as the Wallet App's `WEBAUTHN_CREATE_HINTS`.
 
-- **Wallet-created email, clearer layout**: a title, one main action ("Abrir mi cartera") with its address, and the security notice (date, device, "No he sido yo") in its own box. New keys `email.account-created.title` and `email.account-created.added.title`. CGCOM shows its logo (`email-branding.yaml`; needs `tenants/cgcom/email/logo.png` of eudistack-platform-assets published first).
+- **Wallet-created email says how to come back (UX review CGCOM, point 5)**: the email sent when a wallet is created or gets a passkey through an onboarding ticket has a title, one main button ("Abrir mi cartera") with the address written out under it and the advice to bookmark it, and a separate security box ("¿No has sido tú?") with the date, the device and "No he sido yo" as a link, so it no longer reads as an alarm. `AccountCreatedNotice` carries the tenant's `ebw.wallet_url`. New keys `email.account-created.title` and `email.account-created.added.title`; texts in es, ca and en. CGCOM shows its logo (`email-branding.yaml`; needs `tenants/cgcom/email/logo.png` of eudistack-platform-assets published first).
 
 - **Plain language in the holder emails (UX review CGCOM)**: the emails say "cartera digital" (ca: "cartera digital", en: "digital wallet") instead of "wallet", and "llave de acceso" (ca: "clau d'accés") instead of "passkey" in es and ca; "dispositivo" becomes "móvil u ordenador" and "revocar" becomes "quitar el acceso". The wallet-created email follows the approved proposal (subject, body, button "Abrir mi cartera"). Texts only; keys unchanged.
-- **Wallet-created email says how to come back (UX review CGCOM, point 5)**: the email sent when a wallet is created or gets a passkey through an onboarding ticket now leads with "Abrir mi wallet" and the address written out ("guárdala en tus favoritos"); "¿No has sido tú? No he sido yo" stays, as a link instead of the main button, so it no longer reads as an alarm. `AccountCreatedNotice` carries the tenant's `ebw.wallet_url`. Texts in es, ca and en.
 
 ### Changed (EUD-390, version 2.5.0)
 

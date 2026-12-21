@@ -69,6 +69,18 @@ class OnboardingTicketOwnerWorkflowsTest {
     }
 
     @Test
+    void withdraw_traceFails_failsAlthoughTheTicketIsAlreadyWithdrawn() {
+        // Arrange
+        when(repository.withdraw(ID, "portal")).thenReturn(Mono.just(OnboardingTicketWithdrawal.WITHDRAWN));
+        when(audit.record(any(), any(), any(), any(), any()))
+                .thenReturn(Mono.error(new IllegalStateException("audit down")));
+
+        // Act + Assert
+        StepVerifier.create(withdrawal.withdraw(ID, "portal")).expectError(IllegalStateException.class).verify();
+        verify(repository).withdraw(ID, "portal");
+    }
+
+    @Test
     void withdraw_opened_failsAsOpenedWithoutTrace() {
         // Arrange
         when(repository.withdraw(ID, "portal")).thenReturn(Mono.just(OnboardingTicketWithdrawal.OPENED));

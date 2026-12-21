@@ -14,6 +14,9 @@ import java.util.UUID;
  * Withdraws an onboarding ticket for the system that requested it, only if nobody opened it. "Nobody opened it" and
  * "it can no longer be opened" are one atomic {@code DELETE} (see the repository). The trace has the id and the
  * system, never the email, the ticket nor the offer.
+ *
+ * <p>If the trace cannot be recorded the call fails although the ticket is already withdrawn: a second withdrawal is
+ * then {@link OnboardingTicketNotFoundException}, so the caller must not read that one as "it was opened" for sure.
  */
 @Service
 public class WithdrawOnboardingTicketWorkflow {
