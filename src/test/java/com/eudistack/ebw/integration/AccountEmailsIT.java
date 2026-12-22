@@ -303,6 +303,26 @@ class AccountEmailsIT extends IntegrationTestBase {
     }
 
     @Test
+    void code_sixthCodeOfTheAccountToAnyAddresses_isTooManyRequests() {
+        var session = a.account(email("rate"));
+        for (int i = 0; i < 5; i++) {
+            a.requestCode(session.accessToken(), email("rate" + i)).expectStatus().isAccepted();
+        }
+
+        a.requestCode(session.accessToken(), email("rate-sixth")).expectStatus().isEqualTo(429);
+    }
+
+    @Test
+    void code_toAddSomeoneElsesAddress_neverLeavesItsOwnerWithoutTheSignInCode() {
+        var theirs = email("victim");
+        for (int i = 0; i < 3; i++) {
+            a.requestCode(a.account(email("asker" + i)).accessToken(), theirs).expectStatus().isAccepted();
+        }
+
+        a.auth.requestCode(theirs).expectStatus().is2xxSuccessful();
+    }
+
+    @Test
     void add_emailAlreadyOfTheAccount_isIdempotentAnswers200WithTheSameItemAndNoSecondNotice() {
         var session = a.account(email("idem"));
         var second = email("idem2");
@@ -448,7 +468,7 @@ class AccountEmailsIT extends IntegrationTestBase {
     }
 
     @Test
-    void remove_withThreeEmails_everyRemainingEmailIsToldAndTheRemovedOneIsNot() {
+    void remove_withThreeEmails_everyRemainingEmailAndTheRemovedOneAreTold() {
         var first = email("t1");
         var second = email("t2");
         var third = email("t3");
@@ -462,7 +482,8 @@ class AccountEmailsIT extends IntegrationTestBase {
         var removed = ArgumentCaptor.forClass(AccountEmailNotice.class);
         verify(emailSender).sendAccountEmailNotice(eq(first), removed.capture(), any());
         verify(emailSender).sendAccountEmailNotice(eq(third), removed.capture(), any());
-        verify(emailSender, org.mockito.Mockito.never()).sendAccountEmailNotice(eq(second), any(), any());
+        // H2: the holder whose email is taken out learns it at that address too.
+        verify(emailSender).sendAccountEmailNotice(eq(second), removed.capture(), any());
         assertThat(removed.getAllValues()).allSatisfy(n -> {
             assertThat(n.kind()).isEqualTo(AccountEmailNotice.Kind.REMOVED);
             assertThat(n.maskedEmail()).doesNotContain(second);

@@ -74,7 +74,7 @@ class AccountEmailsWorkflowTest {
         lenient().when(transactionRunner.inTransaction(any())).thenAnswer(inv -> inv.getArgument(0));
         lenient().when(passkeyLock.requireFullPermissions(session)).thenReturn(Mono.empty());
         lenient().when(auditService.record(any(), any(), any(), any(), any())).thenReturn(Mono.empty());
-        lenient().when(emailRateLimiter.checkRegisterRate(anyString())).thenReturn(Mono.empty());
+        lenient().when(emailRateLimiter.checkAddEmailRate(any(), anyString())).thenReturn(Mono.empty());
         lenient().when(emailLocales.ofHolder(user)).thenReturn(Mono.just(ES));
     }
 

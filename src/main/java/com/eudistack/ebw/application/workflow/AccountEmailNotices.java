@@ -60,9 +60,18 @@ public class AccountEmailNotices {
                         .flatMap(to -> sendAll(user, to, Kind.ADDED, added, link.orElse(null))));
     }
 
-    /** To every email that remains: {@code removed} was removed from the account. */
+    /**
+     * To every email that remains and to {@code removed} itself: {@code removed} was removed from the account. The
+     * removed address learns it too, or a holder whose email is taken out of the account would never know.
+     */
     public Mono<Void> removed(WalletUser user, String removed) {
-        return addressesOf(user, removed).flatMap(to -> sendAll(user, to, Kind.REMOVED, removed, null));
+        return addressesOf(user, removed)
+                .map(remaining -> {
+                    var to = new ArrayList<>(remaining);
+                    to.add(removed);
+                    return List.copyOf(to);
+                })
+                .flatMap(to -> sendAll(user, to, Kind.REMOVED, removed, null));
     }
 
     /**

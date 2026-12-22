@@ -8,6 +8,7 @@ import com.eudistack.ebw.domain.model.exception.LinkUnavailableException;
 import com.eudistack.ebw.domain.model.exception.NoAccountException;
 import com.eudistack.ebw.domain.model.exception.InvalidOtpException;
 import com.eudistack.ebw.domain.model.exception.InvalidSessionException;
+import com.eudistack.ebw.domain.model.exception.PasskeyLockedException;
 import com.eudistack.ebw.domain.model.exception.InvalidTicketException;
 import com.eudistack.ebw.domain.model.exception.OnboardingDisabledException;
 import com.eudistack.ebw.domain.model.exception.OnboardingTicketNotFoundException;
@@ -160,6 +161,14 @@ public class AuthProblemExceptionHandler {
                 .contentType(MediaType.APPLICATION_PROBLEM_JSON)
                 .header(HttpHeaders.SET_COOKIE, refreshCookies.clear().toString())
                 .body(AuthProblems.of(HttpStatus.UNAUTHORIZED, AuthProblems.INVALID_SESSION));
+    }
+
+    /** Ending the other sessions with a passkey that is still locked. */
+    @ExceptionHandler(PasskeyLockedException.class)
+    public ResponseEntity<ProblemDetail> handlePasskeyLocked(PasskeyLockedException ex) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(AuthProblems.passkeyLocked(ex.getAvailableAt()));
     }
 
     @ExceptionHandler(MissingWalletRequestHeaderException.class)

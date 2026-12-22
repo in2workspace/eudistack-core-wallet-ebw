@@ -17,8 +17,9 @@ import java.util.UUID;
  * answered as revoked again, with no effect; another account's is not found. Emits the sessions that ended, so
  * the caller forgets their cached state on this service instance at once (the others within 10 seconds).
  *
- * <p>Revoking another device needs a passkey with full permissions ({@link PasskeyLock}); the current device
- * can always be revoked.
+ * <p>A locked passkey ({@link PasskeyLock}) revokes only the instances it registered itself. Any other one needs
+ * full permissions, the current one too: a locked passkey can bind its session to an instance of the holder
+ * ({@link BindWalletInstanceWorkflow}), so "current" does not mean "its own".
  */
 @Service
 public class RevokeWalletInstanceWorkflow {
@@ -44,7 +45,9 @@ public class RevokeWalletInstanceWorkflow {
                         return Mono.just(List.<UUID>of());
                     }
                     boolean current = Objects.equals(instance.id(), session.walletInstanceId());
-                    return (current ? Mono.<Void>empty() : passkeyLock.requireFullPermissions(session))
+                    return (PasskeyLock.registeredBySession(session, instance)
+                            ? Mono.<Void>empty()
+                            : passkeyLock.requireFullPermissions(session))
                             .then(Mono.defer(() -> revoker.revoke(instance, RevokedBy.HOLDER, session.userId(), current)));
                 }));
     }

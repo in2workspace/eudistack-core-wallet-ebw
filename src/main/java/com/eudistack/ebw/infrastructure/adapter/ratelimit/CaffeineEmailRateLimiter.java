@@ -8,10 +8,14 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 @Component
 public class CaffeineEmailRateLimiter implements EmailRateLimiter {
+
+    /** Codes to add an email that one account can ask for per window, whatever the addresses. */
+    static final int ADD_EMAIL_PER_ACCOUNT = 5;
 
     private final RateLimitProperties properties;
     private final Cache<String, AtomicInteger> cache;
@@ -32,6 +36,12 @@ public class CaffeineEmailRateLimiter implements EmailRateLimiter {
     @Override
     public Mono<Void> checkVerifyRate(String email) {
         return check("verify:email:" + email.toLowerCase(), properties.verifyPerEmail());
+    }
+
+    @Override
+    public Mono<Void> checkAddEmailRate(UUID userId, String email) {
+        return check("add_email:user:" + userId, ADD_EMAIL_PER_ACCOUNT)
+                .then(Mono.defer(() -> check("add_email:email:" + email.toLowerCase(), properties.registerPerEmail())));
     }
 
     @Override

@@ -139,6 +139,16 @@ class PasskeyLockIT extends IntegrationTestBase {
                     .exchange();
         }
 
+        private WebTestClient.ResponseSpec bindDevice(String token, String deviceId) {
+            return web.put().uri(INSTANCES + "/current").header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                    .bodyValue(Map.of("instanceId", deviceId)).exchange();
+        }
+
+        private WebTestClient.ResponseSpec renameDevice(String token, String deviceId, String name) {
+            return web.patch().uri(INSTANCES + "/" + deviceId).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                    .bodyValue(Map.of("displayName", name)).exchange();
+        }
+
         @SuppressWarnings("unchecked")
         private List<Map<String, Object>> listPasskeys(String token) {
             return web.get().uri(PASSKEYS).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
@@ -363,6 +373,44 @@ class PasskeyLockIT extends IntegrationTestBase {
         withUrl.revokeDevice(keys.added().accessToken(), keys.addedDevice()).expectStatus().isNoContent();
         assertThat(withUrl.count("wallet_instance WHERE id = '" + keys.addedDevice() + "' AND status = 'REVOKED'"))
                 .isEqualTo(1);
+    }
+
+    @Test
+    void revokeDevice_lockedPasskeyBoundToTheHolderDevice_isRefusedAndTheHolderKeepsTheSession() {
+        // H1: binding its session to the holder's device does not make that device its own.
+        var keys = withUrl.twoKeys(email("lockbind"));
+        withUrl.bindDevice(keys.added().accessToken(), keys.oldDevice()).expectStatus().isOk();
+
+        withUrl.revokeDevice(keys.added().accessToken(), keys.oldDevice())
+                .expectStatus().isForbidden().expectBody()
+                .jsonPath("$.type").isEqualTo("passkey_locked").jsonPath("$.availableAt").isNotEmpty();
+
+        assertThat(withUrl.count("wallet_instance WHERE id = '" + keys.oldDevice() + "' AND status = 'ACTIVE'"))
+                .isEqualTo(1);
+        withUrl.listPasskeys(keys.old().accessToken());
+    }
+
+    @Test
+    void renameDevice_lockedPasskey_renamesOnlyTheDevicesItRegistered() {
+        var keys = withUrl.twoKeys(email("lockren"));
+
+        withUrl.renameDevice(keys.added().accessToken(), keys.oldDevice(), "Not yours")
+                .expectStatus().isForbidden().expectBody().jsonPath("$.type").isEqualTo("passkey_locked");
+        assertThat(withUrl.query("SELECT display_name FROM wallet_instance WHERE id = '" + keys.oldDevice() + "'")
+                .getFirst().get("display_name")).isEqualTo("Old Mac");
+
+        withUrl.renameDevice(keys.added().accessToken(), keys.addedDevice(), "My phone").expectStatus().isOk();
+        withUrl.renameDevice(keys.old().accessToken(), keys.addedDevice(), "Their phone").expectStatus().isOk();
+    }
+
+    @Test
+    void endOtherSessions_lockedPasskey_isRefusedAndTheHolderKeepsTheSession() {
+        var keys = withUrl.twoKeys(email("lockothers"));
+
+        withUrl.auth.endSessionSpec("others", keys.added().accessToken(), true)
+                .expectStatus().isForbidden().expectBody()
+                .jsonPath("$.type").isEqualTo("passkey_locked").jsonPath("$.availableAt").isNotEmpty();
+        withUrl.auth.refreshSpec(keys.old().refreshToken(), true).expectStatus().isOk();
     }
 
     @Test

@@ -4,6 +4,7 @@ import com.eudistack.ebw.application.workflow.EndSessionWorkflow;
 import com.eudistack.ebw.application.workflow.PasskeyAuthenticationWorkflow;
 import com.eudistack.ebw.application.workflow.PasskeyAuthenticationWorkflow.OpenSessionCommand;
 import com.eudistack.ebw.application.workflow.RefreshTokenWorkflow;
+import com.eudistack.ebw.application.workflow.WalletSession;
 import com.eudistack.ebw.infrastructure.controller.dto.AuthenticationOptionsResponse;
 import com.eudistack.ebw.infrastructure.controller.dto.OpenSessionRequest;
 import com.eudistack.ebw.infrastructure.controller.dto.SessionResponse;
@@ -94,7 +95,8 @@ public class SessionController {
     @DeleteMapping("/sessions/others")
     public Mono<ResponseEntity<Void>> endOtherSessions(ServerHttpRequest request, JwtAuthenticationToken auth) {
         WalletRequestHeader.require(request);
-        return endSessionWorkflow.endOtherSessions(auth.getUserId(), auth.getSessionId())
+        return endSessionWorkflow.endOtherSessions(new WalletSession(auth.getUserId(), auth.getSessionId(),
+                        auth.getPasskeyId(), auth.getWalletInstanceId()))
                 .thenReturn(ResponseEntity.noContent().<Void>build());
     }
 }

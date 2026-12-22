@@ -107,6 +107,15 @@ class AccountEmailNoticesTest {
     }
 
     @Test
+    void removed_alsoWarnsTheRemovedAddress() {
+        // H2: the holder whose email is taken out of the account learns it at that address.
+        StepVerifier.create(notices.removed(user, "new@example.com")).verifyComplete();
+
+        verify(emailSender).sendAccountEmailNotice(eq("ana@example.com"), any(), eq(ES));
+        verify(emailSender).sendAccountEmailNotice(eq("new@example.com"), any(), eq(ES));
+    }
+
+    @Test
     void toString_neverPrintsTheLink() {
         assertThat(new AccountEmailNotice(Kind.ADDED, "n***@example.com", Instant.now(), LINK.url(), LINK.expiresAt())
                 .toString()).doesNotContain("not-me");

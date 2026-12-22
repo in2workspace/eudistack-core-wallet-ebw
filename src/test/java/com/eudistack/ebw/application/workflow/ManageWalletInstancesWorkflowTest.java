@@ -92,9 +92,10 @@ class ManageWalletInstancesWorkflowTest {
         var device = instance("Mac · Chrome", null);
         var renamed = new WalletInstance(device.id(), userId, "Mi portátil", DeviceType.DESKTOP, Status.ACTIVE,
                 device.createdAt(), null, null, null, device.registeredPasskeyId());
+        when(instanceRepository.findByIdAndUserId(device.id(), userId)).thenReturn(Mono.just(device));
         when(instanceRepository.renameIfActive(device.id(), userId, "Mi portátil")).thenReturn(Mono.just(renamed));
 
-        StepVerifier.create(new RenameWalletInstanceWorkflow(instanceRepository, auditService)
+        StepVerifier.create(new RenameWalletInstanceWorkflow(instanceRepository, auditService, passkeyLock)
                         .rename(session(null), device.id(), "  Mi portátil "))
                 .expectNext(renamed)
                 .verifyComplete();
@@ -105,7 +106,7 @@ class ManageWalletInstancesWorkflowTest {
 
     @Test
     void rename_emptyOrTooLongName_isNotStored() {
-        var workflow = new RenameWalletInstanceWorkflow(instanceRepository, auditService);
+        var workflow = new RenameWalletInstanceWorkflow(instanceRepository, auditService, passkeyLock);
 
         StepVerifier.create(workflow.rename(session(null), UUID.randomUUID(), " "))
                 .expectError(InvalidWalletInstanceException.class).verify();
@@ -118,12 +119,42 @@ class ManageWalletInstancesWorkflowTest {
     void rename_instanceOfAnotherAccountOrRevoked_isNotFound() {
         // AC-12
         var id = UUID.randomUUID();
-        when(instanceRepository.renameIfActive(id, userId, "Nombre")).thenReturn(Mono.empty());
+        when(instanceRepository.findByIdAndUserId(id, userId)).thenReturn(Mono.empty());
 
-        StepVerifier.create(new RenameWalletInstanceWorkflow(instanceRepository, auditService)
+        StepVerifier.create(new RenameWalletInstanceWorkflow(instanceRepository, auditService, passkeyLock)
                         .rename(session(null), id, "Nombre"))
                 .expectError(WalletInstanceNotFoundException.class)
                 .verify();
+        verify(instanceRepository, never()).renameIfActive(any(), any(), anyString());
+    }
+
+    @Test
+    void rename_holderDeviceWithALockedPasskey_isRefusedAndChangesNothing() {
+        var holders = instance("Mac · Chrome", null);
+        var session = session(holders.id());
+        when(instanceRepository.findByIdAndUserId(holders.id(), userId)).thenReturn(Mono.just(holders));
+        when(passkeyLock.requireFullPermissions(session))
+                .thenReturn(Mono.error(new PasskeyLockedException(Instant.now().plus(java.time.Duration.ofDays(3)))));
+
+        StepVerifier.create(new RenameWalletInstanceWorkflow(instanceRepository, auditService, passkeyLock)
+                        .rename(session, holders.id(), "Nombre"))
+                .expectError(PasskeyLockedException.class)
+                .verify();
+        verify(instanceRepository, never()).renameIfActive(any(), any(), anyString());
+    }
+
+    @Test
+    void rename_deviceItRegisteredWithALockedPasskey_isAllowed() {
+        var own = instance("Mac · Chrome", null);
+        var session = new WalletSession(userId, UUID.randomUUID(), own.registeredPasskeyId(), own.id());
+        when(instanceRepository.findByIdAndUserId(own.id(), userId)).thenReturn(Mono.just(own));
+        when(instanceRepository.renameIfActive(own.id(), userId, "Nombre")).thenReturn(Mono.just(own));
+
+        StepVerifier.create(new RenameWalletInstanceWorkflow(instanceRepository, auditService, passkeyLock)
+                        .rename(session, own.id(), "Nombre"))
+                .expectNext(own)
+                .verifyComplete();
+        verify(passkeyLock, never()).requireFullPermissions(any());
     }
 
     // --- Revoke by the holder (FR-13 to FR-17, AC-14, AC-15, AC-17)
@@ -185,21 +216,37 @@ class ManageWalletInstancesWorkflowTest {
     }
 
     @Test
-    void revoke_currentDeviceWithALockedPasskey_isAlwaysAllowed() {
-        var current = instance("iPhone · Safari", null);
-        var session = session(current.id());
-        lenient().when(passkeyLock.requireFullPermissions(session))
-                .thenReturn(Mono.error(new PasskeyLockedException(Instant.now().plus(java.time.Duration.ofDays(3)))));
-        when(instanceRepository.findByIdAndUserId(current.id(), userId)).thenReturn(Mono.just(current));
-        when(instanceRepository.revokeIfActive(current.id(), current.userId(), RevokedBy.HOLDER)).thenReturn(Mono.just(true));
-        when(refreshTokenRepository.revokeByWalletInstanceId(current.id())).thenReturn(Flux.empty());
+    void revoke_deviceItRegisteredWithALockedPasskey_isAllowed() {
+        var own = instance("iPhone · Safari", null);
+        var session = new WalletSession(userId, UUID.randomUUID(), own.registeredPasskeyId(), own.id());
+        when(instanceRepository.findByIdAndUserId(own.id(), userId)).thenReturn(Mono.just(own));
+        when(instanceRepository.revokeIfActive(own.id(), own.userId(), RevokedBy.HOLDER)).thenReturn(Mono.just(true));
+        when(refreshTokenRepository.revokeByWalletInstanceId(own.id())).thenReturn(Flux.empty());
 
         StepVerifier.create(new RevokeWalletInstanceWorkflow(instanceRepository, revoker, transactionRunner, passkeyLock)
-                        .revoke(session, current.id()))
+                        .revoke(session, own.id()))
                 .expectNextCount(1)
                 .verifyComplete();
 
         verify(passkeyLock, never()).requireFullPermissions(any());
+    }
+
+    @Test
+    void revoke_holderDeviceBoundToTheSessionOfALockedPasskey_isRefusedAndChangesNothing() {
+        // H1: the locked passkey bound its session to the holder's device; "current" is not "its own".
+        var holders = instance("iPhone · Safari", null);
+        var session = session(holders.id());
+        when(instanceRepository.findByIdAndUserId(holders.id(), userId)).thenReturn(Mono.just(holders));
+        when(passkeyLock.requireFullPermissions(session))
+                .thenReturn(Mono.error(new PasskeyLockedException(Instant.now().plus(java.time.Duration.ofDays(3)))));
+
+        StepVerifier.create(new RevokeWalletInstanceWorkflow(instanceRepository, revoker, transactionRunner, passkeyLock)
+                        .revoke(session, holders.id()))
+                .expectError(PasskeyLockedException.class)
+                .verify();
+
+        verify(instanceRepository, never()).revokeIfActive(any(), any(), any());
+        verify(refreshTokenRepository, never()).revokeByWalletInstanceId(any());
     }
 
     @Test

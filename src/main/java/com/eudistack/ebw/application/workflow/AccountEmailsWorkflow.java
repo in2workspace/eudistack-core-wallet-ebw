@@ -123,13 +123,14 @@ public class AccountEmailsWorkflow {
 
     /**
      * Sends the code to add {@code email}. Completes the same way for any valid email; only the rate limit of the
-     * email is reported. The work is the same whether the email is free or taken: the code is hashed and stored
+     * account and of the email is reported (counters of their own, never the sign-in ones). The work is the same
+     * whether the email is free or taken: the code is hashed and stored
      * either way, and only a free email gets it, sent in the background so the answer never waits for the mail
      * server (a failure is logged and audited, like the sign-in code).
      */
     public Mono<Void> requestCode(WalletSession session, String email) {
         return passkeyLock.requireFullPermissions(session)
-                .then(emailRateLimiter.checkRegisterRate(email))
+                .then(Mono.defer(() -> emailRateLimiter.checkAddEmailRate(session.userId(), email)))
                 .then(Mono.defer(() -> prepareCode(session.userId(), email)
                         .onErrorResume(e -> !(e instanceof InvalidSessionException), e -> {
                             // Never log the email: the exception class is enough to diagnose.

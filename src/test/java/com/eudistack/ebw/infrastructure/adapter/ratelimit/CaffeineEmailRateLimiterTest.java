@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import reactor.test.StepVerifier;
 
 import java.time.Duration;
+import java.util.UUID;
 
 class CaffeineEmailRateLimiterTest {
 
@@ -72,5 +73,28 @@ class CaffeineEmailRateLimiterTest {
     @Test
     void resetForEmail_unknownEmail_completesWithoutError() {
         StepVerifier.create(rateLimiter.resetForEmail("never-seen@example.com")).verifyComplete();
+    }
+
+    @Test
+    void checkAddEmailRate_limitsTheAccountWhateverTheAddresses() {
+        var userId = UUID.randomUUID();
+        for (int i = 0; i < CaffeineEmailRateLimiter.ADD_EMAIL_PER_ACCOUNT; i++) {
+            StepVerifier.create(rateLimiter.checkAddEmailRate(userId, "a" + i + "@example.com")).verifyComplete();
+        }
+        StepVerifier.create(rateLimiter.checkAddEmailRate(userId, "another@example.com"))
+                .expectError(RateLimitExceededException.class).verify();
+        StepVerifier.create(rateLimiter.checkAddEmailRate(UUID.randomUUID(), "another@example.com")).verifyComplete();
+    }
+
+    @Test
+    void checkAddEmailRate_neverSpendsTheSignInBudgetOfTheAddress() {
+        // Someone else's address: codes to add it never leave its owner without the code to sign in.
+        StepVerifier.create(rateLimiter.checkAddEmailRate(UUID.randomUUID(), EMAIL)).verifyComplete();
+        StepVerifier.create(rateLimiter.checkAddEmailRate(UUID.randomUUID(), EMAIL)).verifyComplete();
+        StepVerifier.create(rateLimiter.checkAddEmailRate(UUID.randomUUID(), EMAIL))
+                .expectError(RateLimitExceededException.class).verify();
+
+        StepVerifier.create(rateLimiter.checkRegisterRate(EMAIL)).verifyComplete();
+        StepVerifier.create(rateLimiter.checkRegisterRate(EMAIL)).verifyComplete();
     }
 }
