@@ -6,6 +6,7 @@ import com.eudistack.ebw.domain.model.exception.OnboardingTicketNotFoundExceptio
 import com.eudistack.ebw.domain.model.exception.OnboardingTicketOpenedException;
 import com.eudistack.ebw.domain.repository.OnboardingPreregistrationRepository;
 import com.eudistack.ebw.domain.service.AuditService;
+import com.eudistack.ebw.domain.spi.TransactionRunner;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
@@ -36,7 +37,12 @@ class OnboardingTicketOwnerWorkflowsTest {
         audit = mock(AuditService.class);
         when(audit.record(any(), any(), any(), any(), any())).thenReturn(Mono.empty());
         status = new GetOnboardingTicketStatusWorkflow(repository);
-        withdrawal = new WithdrawOnboardingTicketWorkflow(repository, audit);
+        withdrawal = new WithdrawOnboardingTicketWorkflow(repository, audit, new TransactionRunner() {
+            @Override
+            public <T> Mono<T> inTransaction(Mono<T> work) {
+                return work;
+            }
+        });
     }
 
     @Test
@@ -69,7 +75,7 @@ class OnboardingTicketOwnerWorkflowsTest {
     }
 
     @Test
-    void withdraw_traceFails_failsAlthoughTheTicketIsAlreadyWithdrawn() {
+    void withdraw_traceFails_fails() {
         // Arrange
         when(repository.withdraw(ID, "portal")).thenReturn(Mono.just(OnboardingTicketWithdrawal.WITHDRAWN));
         when(audit.record(any(), any(), any(), any(), any()))
