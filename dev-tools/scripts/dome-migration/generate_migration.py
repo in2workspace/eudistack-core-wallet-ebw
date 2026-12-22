@@ -18,7 +18,7 @@ LEARCredentialMachine, gx:LabelCredential) get only an unbound wallet_credential
 any other credential without a Vault key is skipped.
 
 Usage:
-  python generate_migration.py --tenant dome-dev2
+  python generate_migration.py --tenant <tenant>       # e.g. dome, dome-dev2
 """
 
 import argparse
@@ -43,8 +43,8 @@ BATCH_SIZE        = 50
 _GENERIC_VC_TYPES = {'VerifiableCredential', 'VerifiablePresentation',
                      'VerifiableAttestation'}
 
-# issuer_metadata per credential configuration id — sourced from:
-# GET https://issuer.dome-marketplace-sbx.org/.well-known/openid-credential-issuer
+# issuer_metadata per credential configuration id — copied from the DOME SBX issuer:
+# GET <source issuer>/.well-known/openid-credential-issuer
 # Field: credential_configurations_supported.<id>
 # The keys are the configuration ids of the DOME v2 issuer (in2-issuer-core-api,
 # CredentialIssuerMetadataServiceImpl), serialized with NON_NULL: a configuration

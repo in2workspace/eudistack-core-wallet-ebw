@@ -33,8 +33,8 @@ Selection, in order (each user left out is reported with its reason):
   8. duplicated email   one account per email (case-insensitive): the oldest user wins
 
 Usage:
-  python build_users.py --tenant dome-dev2 --realm <realm_id>
-  python build_users.py --tenant dome-dev2 --realm <realm_id> --exclude excluded_emails.txt
+  python build_users.py --tenant <tenant> --realm <realm_id>
+  python build_users.py --tenant <tenant> --realm <realm_id> --exclude excluded_emails.txt
 """
 
 import argparse

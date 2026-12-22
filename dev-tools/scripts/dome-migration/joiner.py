@@ -35,7 +35,8 @@ UNIFIED_DATA_FILE = 'unified_data.csv'
 # Cómo obtenerlo: el id del realm DEL WALLET (dome-wallet), no el del Issuer:
 #   SELECT id, name FROM realm;   (BD de Keycloak origen; en DOME, base de datos iam)
 #
-# DOME: dome-wallet = '1d7923ea-e8dc-4c82-9987-7ced04a507e1' (DEV2, 2026-12-10).
+# Se consulta en cada entorno de origen. Ejemplo, DOME DEV2 (2026-12-10):
+# dome-wallet = '1d7923ea-e8dc-4c82-9987-7ced04a507e1'.
 # 'bf013390-0d36-4d69-b775-b8b47a4df472', el valor fijado en la migración de SBX,
 # es el realm dome-issuer: no usarlo.
 TARGET_REALM = ''

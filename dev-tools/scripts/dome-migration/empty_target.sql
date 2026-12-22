@@ -1,45 +1,26 @@
 -- Antes de importar — Comprobar que el esquema del wallet del tenant destino no tiene
--- credenciales ni claves y, si lo que hay son pruebas descartables, vaciarlo.
+-- credenciales ni claves.
 --
---   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v schema=dome-dev2_business_wallet -f empty_target.sql
---   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v schema=dome-dev2_business_wallet -v confirm=yes -f empty_target.sql
+--   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v schema=<tenant>_business_wallet -f empty_target.sql
 --
--- Sin confirm solo cuenta: credenciales y claves deben ser 0 para migrar. Con confirm=yes
--- borra, en una transacción, las credenciales y las claves de los titulares. Las cuentas
--- (wallet_user, con sus passkeys) no se borran: el recuento es informativo.
+-- Por ejemplo, -v schema=dome_business_wallet o -v schema=dome-dev2_business_wallet (con
+-- guion, tal cual y sin comillas: el script lo cita).
 --
--- Solo para pruebas descartables, nunca en un tenant con datos reales.
+-- Solo lee. holder_key y wallet_credential deben ser 0 para migrar. Si alguno no es 0, la
+-- migración se detiene y se investiga de dónde salen esas filas antes de seguir: este script
+-- no borra nada. El recuento de cuentas (wallet_user) es informativo: puede haber usuarios
+-- que se registraron antes de la migración, y la migración los reutiliza.
 --
--- El esquema es obligatorio (sin valor por defecto) para no vaciar otro tenant por error.
+-- El esquema es obligatorio (sin valor por defecto) para no comprobar otro tenant por error.
 
 \if :{?schema}
 \else
-DO $$ BEGIN RAISE EXCEPTION 'Falta -v schema=<esquema del wallet del tenant> (por ejemplo, dome-dev2_business_wallet)'; END $$;
+DO $$ BEGIN RAISE EXCEPTION 'Falta -v schema=<esquema del wallet del tenant> (por ejemplo, dome_business_wallet)'; END $$;
 \endif
 
-\echo '== Filas en el destino: wallet_credential y holder_key a 0 para migrar'
+\echo '== Filas en el destino: holder_key y wallet_credential a 0 para migrar. Si no, detener la migración e investigar'
 SELECT 'wallet_user' AS table_name, COUNT(*) AS count FROM :"schema".wallet_user
 UNION ALL
 SELECT 'holder_key', COUNT(*) FROM :"schema".holder_key
 UNION ALL
 SELECT 'wallet_credential', COUNT(*) FROM :"schema".wallet_credential;
-
-\if :{?confirm}
-\if :confirm
-BEGIN;
-
-DELETE FROM :"schema".wallet_credential;
-DELETE FROM :"schema".holder_key;
-
-COMMIT;
-
-\echo '== Después de vaciar: holder_key y wallet_credential a 0'
-SELECT 'wallet_user' AS table_name, COUNT(*) AS count FROM :"schema".wallet_user
-UNION ALL
-SELECT 'holder_key', COUNT(*) FROM :"schema".holder_key
-UNION ALL
-SELECT 'wallet_credential', COUNT(*) FROM :"schema".wallet_credential;
-\endif
-\else
-\echo 'Solo recuento. Para vaciar (pruebas descartables): -v confirm=yes'
-\endif

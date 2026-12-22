@@ -25,8 +25,13 @@ No key material is printed; vault_keys.csv holds private keys: delete it when do
 Requires kubectl (context of the source cluster) on the machine that runs it.
 
 Usage:
-  python export_vault_keys.py                       # DOME defaults: namespace in2, pod wallet-vault-server-0
-  python export_vault_keys.py --namespace in2 --pod wallet-vault-server-0 --secret wallet-vault-unseal-secret
+  python export_vault_keys.py                       # defaults of the DOME deployments (SBX, DEV2)
+  python export_vault_keys.py --namespace <ns> --pod <vault pod> --secret <unseal secret>
+
+The namespace, pod and secret are values of each source environment: the defaults
+(namespace in2, pod wallet-vault-server-0, secret wallet-vault-unseal-secret) are those of
+the DOME SBX and DEV2 deployments. Check them in the deployment of the environment that is
+migrated before running it (runbook §4.1).
 """
 
 import argparse
