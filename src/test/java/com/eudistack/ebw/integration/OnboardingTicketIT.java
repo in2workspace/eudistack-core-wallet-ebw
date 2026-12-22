@@ -580,7 +580,7 @@ class OnboardingTicketIT extends IntegrationTestBase {
     }
 
     @Test
-    void disavow_emailLinkOfTheNoticesEmail_keepsIt() {
+    void disavow_emailLinkOfTheNoticesEmail_keepsItAndAnswersNone() {
         // Arrange
         var email = email("notmenotices");
         authClient().signUp(email, new SoftwareAuthenticator(TEST_ORIGIN));
@@ -592,7 +592,7 @@ class OnboardingTicketIT extends IntegrationTestBase {
         when(emailSender.sendOnboardingAlert(anyString(), any(), any())).thenReturn(Mono.empty());
 
         // Act
-        disavow(token).expectStatus().isOk().expectBody().jsonPath("$.undone").isEqualTo("EMAIL");
+        disavow(token).expectStatus().isOk().expectBody().jsonPath("$.undone").isEqualTo("NONE");
 
         // Assert
         assertThat(countInTestTenant("wallet_user_email WHERE id = '" + noticesRowId + "'")).isEqualTo(1);

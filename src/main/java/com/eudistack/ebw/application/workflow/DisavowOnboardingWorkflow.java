@@ -1,5 +1,6 @@
 package com.eudistack.ebw.application.workflow;
 
+import com.eudistack.ebw.domain.model.DisavowedChange;
 import com.eudistack.ebw.domain.model.OnboardingAlert;
 import com.eudistack.ebw.domain.model.OnboardingDisavowal;
 import com.eudistack.ebw.domain.model.OnboardingDisavowal.Kind;
@@ -21,6 +22,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.util.function.Tuples;
 
 import java.time.Duration;
 import java.util.HashMap;
@@ -44,7 +46,8 @@ import java.util.Map;
  *
  * <p>The link of the notice of an added email ({@link Kind#EMAIL}) and the one of a new device ({@link Kind#DEVICE})
  * undo only their own action: remove that email (never the notices email), or revoke that instance as
- * {@code DISAVOWAL} and end its sessions. Nothing else. The caller learns which kind was undone.
+ * {@code DISAVOWAL} and end its sessions. Nothing else. The caller learns which kind was undone, or
+ * {@link DisavowedChange#NONE} when the email of the link is the notices email and stays.
  */
 @Slf4j
 @Service
@@ -102,23 +105,23 @@ public class DisavowOnboardingWorkflow {
     }
 
     /** Emits the kind of the link: what was undone. */
-    public Mono<Kind> disavow(String rawToken) {
+    public Mono<DisavowedChange> disavow(String rawToken) {
         return transactionRunner.inTransaction(disavowalRepository.consume(hashProvider.sha256(rawToken))
                         .switchIfEmpty(Mono.error(new InvalidDisavowalTokenException()))
-                        .flatMap(disavowal -> undo(disavowal).thenReturn(disavowal)))
-                .flatMap(disavowal -> alert(disavowal).thenReturn(disavowal.kind()));
+                        .flatMap(disavowal -> undo(disavowal).map(undone -> Tuples.of(disavowal, undone))))
+                .flatMap(result -> alert(result.getT1()).thenReturn(result.getT2()));
     }
 
-    private Mono<Void> undo(OnboardingDisavowal disavowal) {
+    private Mono<DisavowedChange> undo(OnboardingDisavowal disavowal) {
         // The account row first, like DeletePasskeyWorkflow: the removal and a registration at once never interleave.
         return userRepository.lockById(disavowal.userId()).then(switch (disavowal.kind()) {
-            case PASSKEY -> undoPasskey(disavowal);
+            case PASSKEY -> undoPasskey(disavowal).thenReturn(DisavowedChange.PASSKEY);
             case EMAIL -> undoEmail(disavowal);
-            case DEVICE -> undoDevice(disavowal);
+            case DEVICE -> undoDevice(disavowal).thenReturn(DisavowedChange.DEVICE);
         });
     }
 
-    private Mono<Void> undoEmail(OnboardingDisavowal disavowal) {
+    private Mono<DisavowedChange> undoEmail(OnboardingDisavowal disavowal) {
         // As AccountEmailsWorkflow.remove: a ticket obtained with the removed address must not outlive it.
         return bindingUndo.undo(disavowal.userId(), disavowal.targetEmailId(), false)
                 .flatMap(removed -> (removed
@@ -127,7 +130,8 @@ public class DisavowOnboardingWorkflow {
                         .flatMap(tickets -> auditService.record(ENTITY_DISAVOWAL, disavowal.id(),
                                 AuthAuditEvents.ONBOARDING_DISAVOWED, disavowal.userId(),
                                 Map.of("kind", Kind.EMAIL.name(), "email_removed", removed,
-                                        "registration_tickets_revoked", tickets))));
+                                        "registration_tickets_revoked", tickets)))
+                        .thenReturn(removed ? DisavowedChange.EMAIL : DisavowedChange.NONE));
     }
 
     private Mono<Void> undoDevice(OnboardingDisavowal disavowal) {

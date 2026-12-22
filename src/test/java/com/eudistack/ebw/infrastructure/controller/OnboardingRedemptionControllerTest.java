@@ -2,7 +2,7 @@ package com.eudistack.ebw.infrastructure.controller;
 
 import com.eudistack.ebw.application.workflow.DisavowOnboardingWorkflow;
 import com.eudistack.ebw.application.workflow.RedeemOnboardingTicketWorkflow;
-import com.eudistack.ebw.domain.model.OnboardingDisavowal;
+import com.eudistack.ebw.domain.model.DisavowedChange;
 import com.eudistack.ebw.domain.model.OnboardingTicketRedemption;
 import com.eudistack.ebw.domain.model.exception.InvalidDisavowalTokenException;
 import com.eudistack.ebw.domain.model.exception.InvalidTicketException;
@@ -150,8 +150,8 @@ class OnboardingRedemptionControllerTest {
     }
 
     @ParameterizedTest
-    @EnumSource(OnboardingDisavowal.Kind.class)
-    void disavow_validToken_answers200WithWhatWasUndone(OnboardingDisavowal.Kind kind) {
+    @EnumSource(DisavowedChange.class)
+    void disavow_validToken_answers200WithWhatWasUndone(DisavowedChange kind) {
         // Arrange: C5
         var token = "k".repeat(43);
         when(disavowWorkflow.disavow(token)).thenReturn(Mono.just(kind));

@@ -44,7 +44,8 @@ public class OnboardingRedemptionController {
 
     /**
      * "It was not me" from the email of a new account, a new passkey, an added email or a new device: needs no
-     * session and never starts one (FR-32). Answers what it undid: {@code PASSKEY}, {@code EMAIL} or {@code DEVICE}.
+     * session and never starts one (FR-32). Answers what it undid: {@code PASSKEY}, {@code EMAIL} or {@code DEVICE}, or
+     * {@code NONE} when the email of the link is the notices email and stays.
      */
     @PostMapping("/disavowals")
     public Mono<DisavowOnboardingResponse> disavow(@Valid @RequestBody DisavowOnboardingRequest request) {

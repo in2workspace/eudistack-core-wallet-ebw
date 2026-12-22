@@ -1,6 +1,7 @@
 package com.eudistack.ebw.application.workflow;
 
 import com.eudistack.ebw.domain.model.OnboardingAlert;
+import com.eudistack.ebw.domain.model.DisavowedChange;
 import com.eudistack.ebw.domain.model.OnboardingDisavowal;
 import com.eudistack.ebw.domain.model.OnboardingMode;
 import com.eudistack.ebw.domain.model.OnboardingSettings;
@@ -114,7 +115,7 @@ class DisavowOnboardingWorkflowTest {
     @Test
     void disavow_validToken_endsTheSessionsRemovesThePasskeyAndAlertsTheTenant() {
         // Act
-        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(OnboardingDisavowal.Kind.PASSKEY).verifyComplete();
+        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(DisavowedChange.PASSKEY).verifyComplete();
 
         // Assert: AC-10
         verify(refreshTokenRepository).revokeByUserId(account.getId());
@@ -142,7 +143,7 @@ class DisavowOnboardingWorkflowTest {
         when(disavowalRepository.consume(HASH)).thenReturn(Mono.just(recognized));
 
         // Act
-        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(OnboardingDisavowal.Kind.PASSKEY).verifyComplete();
+        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(DisavowedChange.PASSKEY).verifyComplete();
 
         // Assert: the same undo, the alert says a passkey was added
         verify(passkeyRepository).deleteById(passkeyId);
@@ -159,7 +160,7 @@ class DisavowOnboardingWorkflowTest {
         when(disavowalRepository.consume(HASH)).thenReturn(Mono.just(added));
 
         // Act
-        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(OnboardingDisavowal.Kind.PASSKEY).verifyComplete();
+        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(DisavowedChange.PASSKEY).verifyComplete();
 
         // Assert: every session ends as today (the attacker may hold one), the devices of that key go, only it is deleted
         verify(refreshTokenRepository).revokeByUserId(account.getId());
@@ -177,7 +178,7 @@ class DisavowOnboardingWorkflowTest {
     @Test
     void disavow_theUndoRunsInOneTransaction() {
         // Act
-        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(OnboardingDisavowal.Kind.PASSKEY).verifyComplete();
+        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(DisavowedChange.PASSKEY).verifyComplete();
 
         // Assert
         verify(transactionRunner).inTransaction(any());
@@ -200,7 +201,7 @@ class DisavowOnboardingWorkflowTest {
         when(passkeyRepository.findByIdAndUserId(passkeyId, account.getId())).thenReturn(Mono.empty());
 
         // Act
-        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(OnboardingDisavowal.Kind.PASSKEY).verifyComplete();
+        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(DisavowedChange.PASSKEY).verifyComplete();
 
         // Assert
         verify(refreshTokenRepository).revokeByUserId(account.getId());
@@ -217,7 +218,7 @@ class DisavowOnboardingWorkflowTest {
                 .thenReturn(Mono.error(new IllegalStateException("smtp down")));
 
         // Act
-        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(OnboardingDisavowal.Kind.PASSKEY).verifyComplete();
+        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(DisavowedChange.PASSKEY).verifyComplete();
 
         // Assert
         verify(passkeyRepository).deleteById(passkeyId);
@@ -231,7 +232,7 @@ class DisavowOnboardingWorkflowTest {
         when(onboardingSettings.current()).thenReturn(Mono.just(settings(null)));
 
         // Act
-        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(OnboardingDisavowal.Kind.PASSKEY).verifyComplete();
+        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(DisavowedChange.PASSKEY).verifyComplete();
 
         // Assert
         verify(emailSender, never()).sendOnboardingAlert(anyString(), any(), any());
@@ -249,7 +250,7 @@ class DisavowOnboardingWorkflowTest {
     @Test
     void disavow_locksTheAccountRowAndUndoesEverything() {
         // Act
-        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(OnboardingDisavowal.Kind.PASSKEY).verifyComplete();
+        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(DisavowedChange.PASSKEY).verifyComplete();
 
         // Assert: the same order as DeletePasskeyWorkflow, so a removal and a registration never interleave
         verify(userRepository).lockById(account.getId());
@@ -268,7 +269,7 @@ class DisavowOnboardingWorkflowTest {
         when(bindingUndo.undo(account.getId(), emailId, true)).thenReturn(Mono.just(true));
 
         // Act
-        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(OnboardingDisavowal.Kind.PASSKEY).verifyComplete();
+        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(DisavowedChange.PASSKEY).verifyComplete();
 
         // Assert
         verify(bindingUndo).undo(account.getId(), emailId, true);
@@ -287,7 +288,7 @@ class DisavowOnboardingWorkflowTest {
         when(credentialRemover.remove(any(), any(), any())).thenReturn(Mono.empty());
 
         // Act
-        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(OnboardingDisavowal.Kind.PASSKEY).verifyComplete();
+        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(DisavowedChange.PASSKEY).verifyComplete();
 
         // Assert
         var order = org.mockito.Mockito.inOrder(credentialRemover, passkeyRepository);
@@ -308,7 +309,7 @@ class DisavowOnboardingWorkflowTest {
         when(disavowalRepository.consume(HASH)).thenReturn(Mono.just(orphan));
 
         // Act
-        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(OnboardingDisavowal.Kind.PASSKEY).verifyComplete();
+        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(DisavowedChange.PASSKEY).verifyComplete();
 
         // Assert
         verify(credentialRepository, never()).findByUserIdAndPasskeyId(any(), any());
@@ -326,7 +327,7 @@ class DisavowOnboardingWorkflowTest {
         when(registrationTicketRepository.revokeUsableByUserId(account.getId())).thenReturn(Mono.just(2L));
 
         // Act
-        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(OnboardingDisavowal.Kind.EMAIL).verifyComplete();
+        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(DisavowedChange.EMAIL).verifyComplete();
 
         // Assert: the sessions, the passkeys, the devices and the attestations stay; the usable tickets go
         verify(bindingUndo).undo(account.getId(), emailId, false);
@@ -340,7 +341,7 @@ class DisavowOnboardingWorkflowTest {
     }
 
     @Test
-    void disavow_emailLinkOfTheNoticesEmail_keepsItAndStillTracesIt() {
+    void disavow_emailLinkOfTheNoticesEmail_keepsItAnswersNoneAndStillTracesIt() {
         // Arrange: BindingUndo never removes the notices email: it answers false
         var emailId = UUID.randomUUID();
         var added = OnboardingDisavowal.forEmail(HASH, account.getId(), emailId, "holder",
@@ -349,7 +350,7 @@ class DisavowOnboardingWorkflowTest {
         when(bindingUndo.undo(account.getId(), emailId, false)).thenReturn(Mono.just(false));
 
         // Act
-        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(OnboardingDisavowal.Kind.EMAIL).verifyComplete();
+        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(DisavowedChange.NONE).verifyComplete();
 
         // Assert
         verify(auditService).record("onboarding_disavowal", added.id(), AuthAuditEvents.ONBOARDING_DISAVOWED,
@@ -370,7 +371,7 @@ class DisavowOnboardingWorkflowTest {
                 .thenReturn(Mono.just(java.util.List.of(UUID.randomUUID())));
 
         // Act
-        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(OnboardingDisavowal.Kind.DEVICE).verifyComplete();
+        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(DisavowedChange.DEVICE).verifyComplete();
 
         // Assert
         verify(walletInstanceRevoker).revoke(instance, WalletInstance.RevokedBy.DISAVOWAL, account.getId(), false);
@@ -391,7 +392,7 @@ class DisavowOnboardingWorkflowTest {
         when(instanceRepository.findByIdAndUserId(any(), any())).thenReturn(Mono.empty());
 
         // Act
-        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(OnboardingDisavowal.Kind.DEVICE).verifyComplete();
+        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(DisavowedChange.DEVICE).verifyComplete();
 
         // Assert
         verify(walletInstanceRevoker, never()).revoke(any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
@@ -408,7 +409,7 @@ class DisavowOnboardingWorkflowTest {
         when(bindingUndo.undo(any(), any(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(Mono.just(true));
 
         // Act
-        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(OnboardingDisavowal.Kind.EMAIL).verifyComplete();
+        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(DisavowedChange.EMAIL).verifyComplete();
 
         // Assert
         var alert = ArgumentCaptor.forClass(OnboardingAlert.class);
@@ -419,7 +420,7 @@ class DisavowOnboardingWorkflowTest {
 
     @Test
     void disavow_passkeyLink_alertsTheContactWithThePasskeyKind() {
-        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(OnboardingDisavowal.Kind.PASSKEY).verifyComplete();
+        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(DisavowedChange.PASSKEY).verifyComplete();
 
         var alert = ArgumentCaptor.forClass(OnboardingAlert.class);
         verify(emailSender).sendOnboardingAlert(eq(CONTACT), alert.capture(), any());
@@ -435,7 +436,7 @@ class DisavowOnboardingWorkflowTest {
         when(instanceRepository.findByIdAndUserId(any(), any())).thenReturn(Mono.empty());
 
         // Act
-        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(OnboardingDisavowal.Kind.DEVICE).verifyComplete();
+        StepVerifier.create(workflow.disavow(TOKEN)).expectNext(DisavowedChange.DEVICE).verifyComplete();
 
         // Assert
         var alert = ArgumentCaptor.forClass(OnboardingAlert.class);
