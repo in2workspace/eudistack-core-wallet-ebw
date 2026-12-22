@@ -4,7 +4,7 @@
 **Sistema destino:** EUDIStack EBW — schema `<tenant>_business_wallet` del tenant de destino (por ejemplo, `dome_business_wallet` para DOME SBX y PRD; `dome-dev2_business_wallet` para DOME DEV2)
 **Tablas destino:** `wallet_user`, `holder_key`, `wallet_credential`
 **Tipos de credencial:** `LEARCredentialEmployee`, `LEARCredentialMachine`, `gx:LabelCredential`
-**Revisión:** 2.5 · 2026-12-22 — genérico para cualquier entorno de DOME y tenant de destino (`<tenant>`, valores de origen por entorno en 4.1); `empty_target.sql` solo cuenta: si el destino tiene claves o credenciales, la migración se detiene · 2.4 · 2026-12-11 — comprobación del destino con `empty_target.sql`; `\cd` antes de cada `\copy`; cada SQL con su propia llamada a `psql` y *keepalives* en la conexión · 2.3 · 2026-12-10 — se migran las `gx:LabelCredential` (sin clave, con los valores que guarda el EBW), metadatos del emisor de la label, motivos de skip y validación de las credenciales sin clave · 2.2 · 2026-12-10 — Keycloak en otra base de datos (`iam`) y realm del wallet (`dome-wallet`), no el de SBX (era `dome-issuer`); `\copy` en una sola línea · 2.1 · 2026-12-03 — exportación del Vault con `export_vault_keys.py` (KV v1, rutas `kv/data/<did>`) · 2.0 · 2026-12-03 — tenant destino como parámetro, paso de usuarios (`build_users.py`), consultas de exportación corregidas, token de Vault, `bound`/`custody_mode` del EBW actual. 1.x — migración DOME SBX → STG (julio de 2026)
+**Revisión:** 2.6 · 2026-12-23 — correcciones de la revisión: comprobar la versión 2.0.7 del wallet de origen (si no coincide, la migración se detiene); origen congelado desde la exportación; `empty_target.sql` otra vez justo antes de importar; carpeta de trabajo fuera del repositorio · 2.5 · 2026-12-22 — genérico para cualquier entorno de DOME y tenant de destino (`<tenant>`, valores de origen por entorno en 4.1); `empty_target.sql` solo cuenta: si el destino tiene claves o credenciales, la migración se detiene · 2.4 · 2026-12-11 — comprobación del destino con `empty_target.sql`; `\cd` antes de cada `\copy`; cada SQL con su propia llamada a `psql` y *keepalives* en la conexión · 2.3 · 2026-12-10 — se migran las `gx:LabelCredential` (sin clave, con los valores que guarda el EBW), metadatos del emisor de la label, motivos de skip y validación de las credenciales sin clave · 2.2 · 2026-12-10 — Keycloak en otra base de datos (`iam`) y realm del wallet (`dome-wallet`), no el de SBX (era `dome-issuer`); `\copy` en una sola línea · 2.1 · 2026-12-03 — exportación del Vault con `export_vault_keys.py` (KV v1, rutas `kv/data/<did>`) · 2.0 · 2026-12-03 — tenant destino como parámetro, paso de usuarios (`build_users.py`), consultas de exportación corregidas, token de Vault, `bound`/`custody_mode` del EBW actual. 1.x — migración DOME SBX → STG (julio de 2026)
 
 ---
 
@@ -54,6 +54,12 @@ Las credenciales `LEARCredentialMachine` y `gx:LabelCredential` no tienen clave 
 - [ ] Python 3.10+ (`python --version`). Sin dependencias externas.
 - [ ] Acceso de lectura a la BD del wallet de origen y a la BD de Keycloak; `kubectl` con el contexto del clúster de origen y permiso para leer el secreto `wallet-vault-unseal-secret` y hacer `exec` en el pod del Vault.
 - [ ] Acceso de escritura a la BD destino (`psql`, pgAdmin o DBeaver). En `TARGET_DATABASE_URL`, *keepalives* (`&keepalives=1&keepalives_idle=30&keepalives_interval=10&keepalives_count=3`): el RDS corta las conexiones inactivas.
+- [ ] **Versión del wallet de origen: `in2-wallet-core-api` 2.0.7.** Los scripts leen sus tablas y su Vault tal como los deja esa versión. Comprobar la imagen desplegada en el clúster de origen (o en `dome-gitops/<entorno>`):
+  ```bash
+  kubectl get deployments -n <namespace> -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.template.spec.containers[*].image}{"\n"}{end}' | grep -i wallet
+  ```
+  La etiqueta de la imagen del wallet debe ser `2.0.7`. **Si no coincide, la migración se detiene**: hay que revisar los scripts contra esa versión antes de seguir.
+- [ ] Origen congelado durante la ventana (guía de la migración de platform-dev, `guia-migrar-datos-dome.md` §3.1): desde la exportación hasta el cambio de DNS no se emite, no se revoca y no se usa el wallet de origen. Lo que pase en el origen después de exportar no se migra.
 - [ ] Sin claves ni credenciales en el tenant destino:
   ```bash
   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v schema=<tenant>_business_wallet -f empty_target.sql
@@ -72,6 +78,8 @@ Las credenciales `LEARCredentialMachine` y `gx:LabelCredential` no tienen clave 
 ## 4. Paso a paso
 
 Todos los comandos se ejecutan desde el directorio donde están los CSV. Los scripts se pueden llamar con su ruta (`python <ruta>/joiner.py`): leen y escriben los ficheros del directorio actual.
+
+**Ese directorio de trabajo va fuera del repositorio** (una carpeta del usuario, a poder ser cifrada), nunca dentro de `dome-migration/`: en él quedan claves privadas (`vault_keys.csv`), los `did:key` (`all_keys.txt`), las listas de correos de `--only` / `--exclude` y datos personales, y el `.gitignore` de esta carpeta no puede cubrir todos los nombres que se usen.
 
 ### 4.1 Exportar datos del sistema origen
 
@@ -215,6 +223,8 @@ Revisar `skipped.csv` antes de continuar (sección 6).
 
 ### 4.5 Ejecutar los SQL, en este orden
 
+**Justo antes**, volver a ejecutar `empty_target.sql` (sección 3): entre la comprobación inicial y la importación pueden pasar horas, y en ese tiempo algo puede haber escrito en el tenant. Claves y credenciales deben seguir a 0; si no, la migración se detiene.
+
 ```bash
 psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -f migration_users.sql
 psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -f migration_private_keys.sql
@@ -350,7 +360,7 @@ DROP TABLE "<tenant>_business_wallet".migration_wallet_user;
 ## 9. Orden de ejecución resumido
 
 ```
-0. psql: empty_target.sql → claves y credenciales del tenant destino a 0; si no, detener e investigar (3)
+0. Versión 2.0.7 del wallet de origen (3); psql: empty_target.sql → claves y credenciales del tenant destino a 0; si no, detener e investigar (3)
 1. Valores de origen del entorno (4.1); python export_vault_keys.py; exportar credentials.csv y user_entity.csv (4.1)
 2. python joiner.py --realm <realm_id>                         → unified_data.csv
 3. Decidir qué usuarios migrar (4.3)
@@ -358,7 +368,7 @@ DROP TABLE "<tenant>_business_wallet".migration_wallet_user;
 5. Comprobar _ISSUER_METADATA, también la entrada de gx:LabelCredential (4.4)
 6. python generate_migration.py --tenant <slug>                → migration_private_keys.sql, migration_credentials.sql, rollback.sql
 7. Revisar users_skipped.csv y skipped.csv
-8. psql: migration_users.sql → migration_private_keys.sql → migration_credentials.sql
+8. psql: empty_target.sql otra vez, justo antes (4.5); después migration_users.sql → migration_private_keys.sql → migration_credentials.sql
 9. Validación (sección 5) y prueba con un usuario migrado
 10. Borrar CSV, SQL y all_keys.txt (sección 10)
 ```
