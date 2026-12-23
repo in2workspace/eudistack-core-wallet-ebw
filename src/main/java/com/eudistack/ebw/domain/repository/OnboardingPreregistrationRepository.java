@@ -2,6 +2,8 @@ package com.eudistack.ebw.domain.repository;
 
 import com.eudistack.ebw.domain.model.ExpiredPreregistration;
 import com.eudistack.ebw.domain.model.OnboardingPreregistration;
+import com.eudistack.ebw.domain.model.OnboardingTicketStatus;
+import com.eudistack.ebw.domain.model.OnboardingTicketWithdrawal;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -29,6 +31,19 @@ public interface OnboardingPreregistrationRepository {
     Mono<Void> keepUntil(UUID id, Instant until);
 
     Mono<OnboardingPreregistration> findById(UUID id);
+
+    /**
+     * Status of a ticket for the system that requested it: {@code OPENED} if redeemed, {@code PENDING} if not
+     * redeemed and not expired. Empty if there is no such row, if it is expired and not redeemed, or if it was
+     * requested by another system.
+     */
+    Mono<OnboardingTicketStatus> statusOf(UUID id, String requestedBy);
+
+    /**
+     * Withdraws the ticket in one conditional {@code DELETE}: only if requested by that system, not redeemed and not
+     * expired. Against a concurrent redemption exactly one of the two wins.
+     */
+    Mono<OnboardingTicketWithdrawal> withdraw(UUID id, String requestedBy);
 
     /** Physically deletes it (with its email). Emits {@code true} if the row existed. */
     Mono<Boolean> deleteById(UUID id);

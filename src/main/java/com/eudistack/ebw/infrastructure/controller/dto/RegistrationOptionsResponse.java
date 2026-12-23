@@ -16,9 +16,10 @@ public record RegistrationOptionsResponse(UUID ceremonyId, PublicKey publicKey) 
 
     /**
      * WebAuthn L3 hints, descending preference, same as the Wallet App's {@code WEBAUTHN_CREATE_HINTS}:
-     * cross-device first so Edge does not jump straight to the Windows Hello prompt.
+     * this device first (Touch ID, Windows Hello). With cross-device first, Chromium opened the phone QR
+     * picker and users did not know they had to go back to use this computer. The phone stays second.
      */
-    public static final List<String> HINTS = List.of("hybrid", "security-key", "client-device");
+    public static final List<String> HINTS = List.of("client-device", "hybrid", "security-key");
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record PublicKey(

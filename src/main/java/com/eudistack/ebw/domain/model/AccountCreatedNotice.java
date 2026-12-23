@@ -13,14 +13,16 @@ import java.time.Instant;
  * @param accountCreated {@code true} if the ticket created the account, {@code false} if it already
  *                       existed: the email says so (EUD-315 decision P17, provisional texts)
  * @param deviceName     name of the device whose registration sends the email (EUD-15 FR-08, AC-09)
+ * @param walletUrl      the tenant's Wallet App, so the holder knows how to come back to it (UX CGCOM, punto 5)
  */
 public record AccountCreatedNotice(Instant createdAt, String disavowalUrl, Instant linkExpiresAt,
-                                   boolean accountCreated, String deviceName) {
+                                   boolean accountCreated, String deviceName, String walletUrl) {
 
     /** Never prints the link: it carries the single-use token. */
     @Override
     public String toString() {
         return "AccountCreatedNotice[createdAt=" + createdAt + ", disavowalUrl=[redacted], linkExpiresAt="
-                + linkExpiresAt + ", accountCreated=" + accountCreated + ", deviceName=" + deviceName + "]";
+                + linkExpiresAt + ", accountCreated=" + accountCreated + ", deviceName=" + deviceName
+                + ", walletUrl=" + walletUrl + "]";
     }
 }

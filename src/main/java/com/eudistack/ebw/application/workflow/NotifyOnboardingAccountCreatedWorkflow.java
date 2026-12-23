@@ -103,7 +103,8 @@ public class NotifyOnboardingAccountCreatedWorkflow {
                         .flatMap(locale -> emailSender.sendAccountCreatedNotice(tuple.getT1().getEmail(),
                                 new AccountCreatedNotice(disavowal.registeredAt(),
                                         tuple.getT2() + DISAVOWAL_PATH + token,
-                                        disavowal.expiresAt(), disavowal.accountCreated(), deviceName),
+                                        disavowal.expiresAt(), disavowal.accountCreated(), deviceName,
+                                        tuple.getT2()),
                                 locale)))
                 .timeout(NOTICE_TIMEOUT);
     }

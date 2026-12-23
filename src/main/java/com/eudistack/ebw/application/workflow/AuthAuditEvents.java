@@ -26,6 +26,7 @@ public final class AuthAuditEvents {
     public static final String PREREGISTRATION_EXPIRED = "PREREGISTRATION_EXPIRED";
     public static final String ONBOARDING_TICKET_REDEEMED = "ONBOARDING_TICKET_REDEEMED";
     public static final String ONBOARDING_TICKET_REJECTED = "ONBOARDING_TICKET_REJECTED";
+    public static final String ONBOARDING_TICKET_WITHDRAWN = "ONBOARDING_TICKET_WITHDRAWN";
     public static final String ONBOARDING_NOTICE_SENT = "ONBOARDING_NOTICE_SENT";
     public static final String ONBOARDING_NOTICE_FAILED = "ONBOARDING_NOTICE_FAILED";
     public static final String ONBOARDING_DISAVOWED = "ONBOARDING_DISAVOWED";

@@ -25,6 +25,10 @@ public final class AuthProblems {
     /** System token, or "it was not me" token, not accepted (EUD-315). */
     public static final String INVALID_TOKEN = "invalid_token";
     public static final String INSUFFICIENT_PERMISSION = "insufficient_permission";
+    /** Onboarding ticket of the requesting system: unknown, expired or of another system (404). */
+    public static final String TICKET_NOT_FOUND = "ticket_not_found";
+    /** The holder already opened the ticket, so it cannot be withdrawn (409). */
+    public static final String TICKET_OPENED = "ticket_opened";
     public static final String ONBOARDING_DISABLED = "onboarding_disabled";
     /** Restricted onboarding mode, email without account (EUD-315). Carries {@code signupUrl}. */
     public static final String NO_ACCOUNT = "no_account";

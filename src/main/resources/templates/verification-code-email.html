@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org" th:lang="${#locale.language}" lang="es">
 <head th:replace="~{fragments/email-layout :: head(title=#{email.tx-code.subject(${tenantDisplayName})})}">
-    <title>Tu código para entrar en Wallet</title>
+    <title>Tu código para entrar en tu cartera</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #ffffff; font-family: 'Blinker', Arial, Helvetica, sans-serif;">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color: #ffffff;">
@@ -31,7 +31,7 @@
 
                 <tr th:replace="~{fragments/email-layout :: footer(${branding}, ~{::footerText})}">
                     <td>
-                        <span th:fragment="footerText" style="font-size: 12px; font-weight: 400;" th:text="#{email.tx-code.footer}">Si no lo has pedido tú, ignora este email: nadie puede entrar sin el código.</span>
+                        <span th:fragment="footerText" style="font-size: 12px; font-weight: 400;" th:text="#{email.tx-code.footer}">Si no lo has pedido tú, ignora este correo. Sin el código, nadie puede entrar.</span>
                     </td>
                 </tr>
             </table>

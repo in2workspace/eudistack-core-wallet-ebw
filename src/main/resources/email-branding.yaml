@@ -20,6 +20,8 @@
 # ---------------------------------------------------------------------------
 email-branding:
   tenants:
+    cgcom:
+      logo: true
     dome:
       logo: true
       header-background: true

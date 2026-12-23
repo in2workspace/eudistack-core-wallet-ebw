@@ -3,6 +3,8 @@ package com.eudistack.ebw.integration;
 import com.eudistack.ebw.domain.model.ExpiredPreregistration;
 import com.eudistack.ebw.domain.model.OnboardingDisavowal;
 import com.eudistack.ebw.domain.model.OnboardingPreregistration;
+import com.eudistack.ebw.domain.model.OnboardingTicketStatus;
+import com.eudistack.ebw.domain.model.OnboardingTicketWithdrawal;
 import com.eudistack.ebw.domain.model.ReactorContextKeys;
 import com.eudistack.ebw.domain.model.RegistrationTicket;
 import com.eudistack.ebw.domain.repository.OnboardingDisavowalRepository;
@@ -70,6 +72,36 @@ class OnboardingRepositoriesIT extends IntegrationTestBase {
         assertThat(second).isNull();
         assertThat(query("SELECT token_hash FROM onboarding_preregistration WHERE id = '" + stored.id() + "'"))
                 .singleElement().satisfies(row -> assertThat(row).containsEntry("token_hash", tokenHash));
+    }
+
+    @Test
+    void withdraw_onlyTheRequestingSystemAndOnlyBeforeRedemption() {
+        // Arrange
+        var pending = insert(hash(), Duration.ofMinutes(5));
+        var opened = insert(hash(), Duration.ofMinutes(5));
+        block(preregistrationRepository.redeem(opened.tokenHash()));
+        var expired = insert(hash(), Duration.ofMillis(1));
+        sql("UPDATE onboarding_preregistration SET expires_at = now() - interval '1 minute' WHERE id = '"
+                + expired.id() + "'");
+
+        // Act + Assert
+        assertThat(block(preregistrationRepository.withdraw(pending.id(), "system-b")))
+                .isEqualTo(OnboardingTicketWithdrawal.NOT_FOUND);
+        assertThat(block(preregistrationRepository.statusOf(pending.id(), "system-b"))).isNull();
+        assertThat(block(preregistrationRepository.statusOf(pending.id(), "system-a")))
+                .isEqualTo(OnboardingTicketStatus.PENDING);
+        assertThat(block(preregistrationRepository.withdraw(opened.id(), "system-a")))
+                .isEqualTo(OnboardingTicketWithdrawal.OPENED);
+        assertThat(block(preregistrationRepository.statusOf(opened.id(), "system-a")))
+                .isEqualTo(OnboardingTicketStatus.OPENED);
+        assertThat(block(preregistrationRepository.withdraw(expired.id(), "system-a")))
+                .isEqualTo(OnboardingTicketWithdrawal.NOT_FOUND);
+        assertThat(block(preregistrationRepository.statusOf(expired.id(), "system-a"))).isNull();
+        assertThat(block(preregistrationRepository.withdraw(pending.id(), "system-a")))
+                .isEqualTo(OnboardingTicketWithdrawal.WITHDRAWN);
+        assertThat(block(preregistrationRepository.withdraw(pending.id(), "system-a")))
+                .isEqualTo(OnboardingTicketWithdrawal.NOT_FOUND);
+        assertThat(block(preregistrationRepository.findById(pending.id()))).isNull();
     }
 
     @Test

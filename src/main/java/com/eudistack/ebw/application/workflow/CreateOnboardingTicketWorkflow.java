@@ -84,7 +84,7 @@ public class CreateOnboardingTicketWorkflow {
                                             Map.of("requested_by", command.requestedBy())))
                                     .thenReturn(new OnboardingTicketIssued(
                                             walletUrl + ONBOARDING_PATH + ticket,
-                                            ttl.toSeconds())));
+                                            ttl.toSeconds(), preregistration.id())));
                 });
     }
 

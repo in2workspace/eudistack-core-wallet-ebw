@@ -119,17 +119,17 @@ class SmtpEmailSenderTest {
                 .contains(">123456</span>")
                 .contains("Tu código es:")
                 .contains("Caduca en 15 minutos.")
-                .contains("nadie puede entrar sin el código")
+                .contains("Sin el código, nadie puede entrar.")
                 .contains("https://assets.example.com/tenants/dome/email/logo.png")
                 .contains("cid:icon-github.png")
-                .doesNotContain("Revisar mis dispositivos");
+                .doesNotContain("Revisar mis móviles y ordenadores");
         assertThat(contentIds(message)).containsExactly("<icon-github.png>");
     }
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
-            "ca|El teu codi per entrar a DOME|Caduca d&#39;aquí a 15 minuts.|ningú no pot entrar sense el codi",
-            "en|Your code to sign in to DOME|It expires in 15 minutes.|nobody can sign in without the code"})
+            "ca|El teu codi per entrar a DOME|Caduca d&#39;aquí a 15 minuts.|Sense el codi, ningú no pot entrar.",
+            "en|Your code to sign in to DOME|It expires in 15 minutes.|Nobody can sign in without the code."})
     // Thymeleaf writes an apostrophe as &#39;
     void sendOtp_languageOfTheRequest_isWrittenInIt(String language, String subject, String hint, String footer)
             throws Exception {
@@ -161,12 +161,12 @@ class SmtpEmailSenderTest {
 
         MimeMessage message = capture(sender.sendNewPasskeyNotice(TO, new NewPasskeyNotice(AT, DEVICES), ES), "dome");
 
-        assertThat(message.getSubject()).isEqualTo("Se ha añadido una passkey a tu wallet");
+        assertThat(message.getSubject()).isEqualTo("Se ha añadido una llave de acceso a tu cartera");
         assertThat(htmlOf(message))
-                .contains("El 30/10/2026 a las 10:42 se añadió una passkey nueva a tu wallet.")
-                .contains("Si no, entra en tu wallet y revisa tus dispositivos.")
+                .contains("El 30/10/2026 a las 10:42 se añadió una llave de acceso nueva a tu cartera.")
+                .contains("Si no, entra en tu cartera y revisa tus móviles y ordenadores.")
                 .contains("href=\"" + DEVICES + "\"")
-                .contains("Revisar mis dispositivos")
+                .contains("Revisar mis móviles y ordenadores")
                 .contains("cid:icon-github.png");
     }
 
@@ -176,7 +176,7 @@ class SmtpEmailSenderTest {
 
         MimeMessage message = capture(sender.sendNewPasskeyNotice(TO, new NewPasskeyNotice(AT, null), ES), "dome");
 
-        assertThat(htmlOf(message)).doesNotContain("Revisar mis dispositivos").doesNotContain("href=\"https://cgcom");
+        assertThat(htmlOf(message)).doesNotContain("Revisar mis móviles y ordenadores").doesNotContain("href=\"https://cgcom");
     }
 
     @Test
@@ -200,11 +200,11 @@ class SmtpEmailSenderTest {
         MimeMessage message = capture(sender.sendAccountCompleteNotice(TO,
                 new AccountCompleteNotice(AT, "iPhone · Safari"), ES), "cgcom");
 
-        assertThat(message.getSubject()).isEqualTo("Tu wallet de CGCOM está listo");
+        assertThat(message.getSubject()).isEqualTo("Tu cartera digital de CGCOM está lista");
         assertThat(htmlOf(message))
-                .contains("Has creado tu wallet el 30/10/2026 a las 10:42 en el dispositivo «iPhone · Safari».")
-                .contains("Puedes ver tus dispositivos en Ajustes, Dispositivos.")
-                .doesNotContain("Revisar mis dispositivos")
+                .contains("Creaste tu cartera digital el 30/10/2026 a las 10:42, en «iPhone · Safari».")
+                .contains("Puedes ver tus móviles y ordenadores en Ajustes, Dispositivos.")
+                .doesNotContain("Revisar mis móviles y ordenadores")
                 .doesNotContain("<a ");
     }
 
@@ -228,12 +228,12 @@ class SmtpEmailSenderTest {
         MimeMessage message = capture(sender.sendNewDeviceNotice(TO,
                 new NewDeviceNotice(AT, "Windows · Edge", false, DEVICES), ES), "cgcom");
 
-        assertThat(message.getSubject()).isEqualTo("Nuevo dispositivo en tu wallet");
+        assertThat(message.getSubject()).isEqualTo("Nuevo móvil u ordenador en tu cartera");
         assertThat(htmlOf(message))
-                .contains("El 30/10/2026 a las 10:42 se registró el dispositivo «Windows · Edge» en tu wallet.")
-                .contains("Si has sido tú, no tienes que hacer nada. Si no, revócalo.")
+                .contains("El 30/10/2026 a las 10:42 se añadió «Windows · Edge» a tu cartera.")
+                .contains("Si has sido tú, no tienes que hacer nada. Si no, quítale el acceso.")
                 .contains("href=\"" + DEVICES + "\"")
-                .doesNotContain("Para entrar se añadió una passkey nueva");
+                .doesNotContain("Para entrar, se creó también una llave de acceso nueva");
     }
 
     @Test
@@ -244,12 +244,12 @@ class SmtpEmailSenderTest {
         MimeMessage message = capture(sender.sendNewDeviceNotice(TO,
                 new NewDeviceNotice(AT, "Windows · Edge", true, DEVICES), CA), "cgcom");
 
-        assertThat(message.getSubject()).isEqualTo("Nou dispositiu al teu wallet");
+        assertThat(message.getSubject()).isEqualTo("Nou mòbil o ordinador a la teva cartera");
         assertThat(htmlOf(message))
-                .contains("es va registrar el dispositiu «Windows · Edge» al teu wallet.")
-                .contains("Per entrar es va afegir una passkey nova al teu compte.")
-                .contains("Si no, revoca&#39;l.")
-                .contains("Revisar els meus dispositius");
+                .contains("es va afegir «Windows · Edge» a la teva cartera.")
+                .contains("Per entrar, es va crear també una clau d&#39;accés nova.")
+                .contains("Si no, treu-li l&#39;accés.")
+                .contains("Revisar els meus mòbils i ordinadors");
     }
 
     @ParameterizedTest
@@ -272,16 +272,20 @@ class SmtpEmailSenderTest {
         // FR-29 and EUD-15 AC-09: the new-account email carries the name of the device
         when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
         var notice = new AccountCreatedNotice(AT, "https://cgcom.eudistack.net/not-me#tok",
-                Instant.parse("2026-11-06T09:42:00Z"), true, "iPhone · Safari");
+                Instant.parse("2026-11-06T09:42:00Z"), true, "iPhone · Safari", "https://cgcom.eudistack.net");
 
         MimeMessage message = capture(sender.sendAccountCreatedNotice("ana@cgcom.es", notice, ES), "cgcom");
 
-        assertThat(message.getSubject()).isEqualTo("Se ha creado tu wallet de CGCOM");
+        assertThat(message.getSubject()).isEqualTo("Tu cartera digital de CGCOM está lista");
         assertThat(htmlOf(message))
-                .contains("El 30/10/2026 a las 10:42 se creó tu wallet, en el dispositivo «iPhone · Safari».")
+                .contains("Creaste tu cartera digital el 30/10/2026 a las 10:42, en «iPhone · Safari».")
                 .contains("No he sido yo")
                 .contains("href=\"https://cgcom.eudistack.net/not-me#tok\"")
-                .contains("El enlace caduca el 06/11/2026.");
+                .contains("El enlace caduca el 06/11/2026.")
+                // UX CGCOM, punto 5: how to come back to the wallet, with its address written out
+                .contains("Abrir mi cartera")
+                .contains("href=\"https://cgcom.eudistack.net\"")
+                .contains(">https://cgcom.eudistack.net<");
     }
 
     @Test
@@ -289,15 +293,15 @@ class SmtpEmailSenderTest {
         // EC-01, P17 (provisional texts)
         when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
         var notice = new AccountCreatedNotice(AT, "https://cgcom.eudistack.net/not-me#tok",
-                Instant.parse("2026-11-06T09:42:00Z"), false, "iPhone · Safari");
+                Instant.parse("2026-11-06T09:42:00Z"), false, "iPhone · Safari", "https://cgcom.eudistack.net");
 
         MimeMessage message = capture(sender.sendAccountCreatedNotice("ana@cgcom.es", notice, Locale.ENGLISH),
                 "cgcom");
 
-        assertThat(message.getSubject()).isEqualTo("A passkey has been added to your CGCOM wallet");
+        assertThat(message.getSubject()).isEqualTo("A passkey has been added to your CGCOM digital wallet");
         assertThat(htmlOf(message))
-                .contains("On 30/10/2026 at 10:42 a passkey was added to your wallet, on the device")
-                .doesNotContain("your wallet was created");
+                .contains("On 30/10/2026 at 10:42 a passkey was added to your wallet, on")
+                .doesNotContain("You created your digital wallet");
     }
 
     // --- Alerta al contacto de seguridad ---
@@ -310,12 +314,12 @@ class SmtpEmailSenderTest {
 
         MimeMessage message = capture(sender.sendOnboardingAlert("security@cgcom.es", alert, ES), "cgcom");
 
-        assertThat(message.getSubject()).isEqualTo("Alta de wallet no reconocida");
+        assertThat(message.getSubject()).isEqualTo("Alta de cartera no reconocida");
         assertThat(message.getAllRecipients()).extracting(Address::toString).containsExactly("security@cgcom.es");
         assertThat(htmlOf(message))
-                .contains("El titular de a***@cgcom.es ha indicado que no creó su wallet.")
+                .contains("El titular de a***@cgcom.es ha indicado que no creó su cartera.")
                 .contains("Alta: 30/10/2026 10:42")
-                .contains("revocado los dispositivos de esa alta")
+                .contains("el acceso a los dispositivos de esa alta")
                 .doesNotContain("ana.garcia");
     }
 
