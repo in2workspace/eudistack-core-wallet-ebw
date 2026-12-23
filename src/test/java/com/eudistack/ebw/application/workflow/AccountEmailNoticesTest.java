@@ -26,6 +26,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -109,6 +110,46 @@ class AccountEmailNoticesTest {
     @Test
     void removed_alsoWarnsTheRemovedAddress() {
         // H2: the holder whose email is taken out of the account learns it at that address.
+        StepVerifier.create(notices.removed(user, "new@example.com")).verifyComplete();
+
+        verify(emailSender).sendAccountEmailNotice(eq("ana@example.com"), any(), eq(ES));
+        verify(emailSender).sendAccountEmailNotice(eq("new@example.com"), any(), eq(ES));
+    }
+
+    @Test
+    void noticesChanged_threeEmails_theNewThePreviousAndTheOtherGetTheirOwnText() {
+        when(accountEmailRepository.findByUserId(user.getId())).thenReturn(Flux.just(
+                AccountEmail.create(user.getId(), "ana@example.com"), added,
+                AccountEmail.create(user.getId(), "third@example.com")));
+
+        StepVerifier.create(notices.noticesChanged(user, "ana@example.com", "new@example.com")).verifyComplete();
+
+        var toNew = ArgumentCaptor.forClass(AccountEmailNotice.class);
+        var toPrevious = ArgumentCaptor.forClass(AccountEmailNotice.class);
+        var toOther = ArgumentCaptor.forClass(AccountEmailNotice.class);
+        verify(emailSender).sendAccountEmailNotice(eq("new@example.com"), toNew.capture(), eq(ES));
+        verify(emailSender).sendAccountEmailNotice(eq("ana@example.com"), toPrevious.capture(), eq(ES));
+        verify(emailSender).sendAccountEmailNotice(eq("third@example.com"), toOther.capture(), eq(ES));
+        assertThat(toNew.getValue().kind()).isEqualTo(Kind.NOTICES_NEW);
+        assertThat(toPrevious.getValue().kind()).isEqualTo(Kind.NOTICES_PREVIOUS);
+        assertThat(toOther.getValue().kind()).isEqualTo(Kind.NOTICES_CHANGED);
+    }
+
+    @Test
+    void removed_sendFails_isAuditedAndNeverFailsTheOperation() {
+        when(emailSender.sendAccountEmailNotice(anyString(), any(), any()))
+                .thenReturn(Mono.error(new IllegalStateException("smtp down")));
+
+        StepVerifier.create(notices.removed(user, "new@example.com")).verifyComplete();
+
+        verify(auditService, atLeastOnce()).record(AuthAuditEvents.ENTITY_USER, user.getId(),
+                AuthAuditEvents.ACCOUNT_EMAIL_NOTICE_FAILED, user.getId(), java.util.Map.of("kind", "REMOVED"));
+    }
+
+    @Test
+    void removed_listCannotBeRead_theNoticesEmailAndTheRemovedOneStillGetIt() {
+        when(accountEmailRepository.findByUserId(user.getId())).thenReturn(Flux.error(new IllegalStateException("db")));
+
         StepVerifier.create(notices.removed(user, "new@example.com")).verifyComplete();
 
         verify(emailSender).sendAccountEmailNotice(eq("ana@example.com"), any(), eq(ES));

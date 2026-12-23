@@ -1,9 +1,18 @@
 package com.eudistack.ebw.application.workflow;
 
 import com.eudistack.ebw.domain.model.AccountEmail;
+import com.eudistack.ebw.domain.model.EmailVerification;
 import com.eudistack.ebw.domain.model.OtpPurpose;
 import com.eudistack.ebw.domain.model.WalletUser;
+import com.eudistack.ebw.domain.model.exception.AccountEmailNotFoundException;
+import com.eudistack.ebw.domain.model.exception.EmailInUseException;
+import com.eudistack.ebw.domain.model.exception.InvalidOtpException;
+import com.eudistack.ebw.domain.model.exception.InvalidSessionException;
 import com.eudistack.ebw.domain.model.exception.NoticesEmailException;
+import com.eudistack.ebw.domain.model.exception.OtpExpiredException;
+import com.eudistack.ebw.domain.model.exception.PasskeyLockedException;
+import com.eudistack.ebw.domain.model.exception.TooManyAttemptsException;
+import com.eudistack.ebw.domain.model.exception.TooManyEmailsException;
 import com.eudistack.ebw.domain.repository.AccountEmailRepository;
 import com.eudistack.ebw.domain.repository.RegistrationTicketRepository;
 import com.eudistack.ebw.domain.repository.WalletUserRepository;
@@ -20,7 +29,9 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -160,5 +171,159 @@ class AccountEmailsWorkflowTest {
 
         verify(registrationTicketRepository, never()).revokeUsableByUserId(any());
         verify(accountEmailRepository, never()).deleteByIdAndUserId(any(), any());
+    }
+
+    // --- add
+
+    private static final String NEW_EMAIL = "new@example.net";
+
+    private void codeAccepted() {
+        when(emailRateLimiter.checkVerifyRate(NEW_EMAIL)).thenReturn(Mono.empty());
+        when(otpService.verify(NEW_EMAIL, "123456", OtpPurpose.ADD_EMAIL)).thenReturn(Mono.just(
+                EmailVerification.create(NEW_EMAIL, "hash", Instant.now().plusSeconds(600))));
+        lenient().when(userRepository.lockEmailIgnoreCase(NEW_EMAIL)).thenReturn(Mono.empty());
+        lenient().when(emailRateLimiter.resetForEmail(NEW_EMAIL)).thenReturn(Mono.empty());
+    }
+
+    @Test
+    void add_freeEmailWithTheCode_isAddedAuditedAndTheOthersAreTold() {
+        codeAccepted();
+        when(userRepository.findAllByEmailIgnoreCase(NEW_EMAIL)).thenReturn(Flux.empty());
+        when(accountEmailRepository.insert(any())).thenReturn(Mono.just(true));
+        when(notices.added(eq(user), any(), eq(NEW_EMAIL))).thenReturn(Mono.empty());
+
+        StepVerifier.create(workflow.add(session, NEW_EMAIL, "123456"))
+                .assertNext(added -> {
+                    assertThat(added.created()).isTrue();
+                    assertThat(added.entry().email().email()).isEqualTo(NEW_EMAIL);
+                    assertThat(added.entry().notices()).isFalse();
+                })
+                .verifyComplete();
+        verify(auditService).record(eq(AuthAuditEvents.ENTITY_ACCOUNT_EMAIL), any(),
+                eq(AuthAuditEvents.ACCOUNT_EMAIL_ADDED), eq(user.getId()), eq(Map.of("source", "code")));
+        verify(emailRateLimiter).resetForEmail(NEW_EMAIL);
+    }
+
+    @Test
+    void add_emailAlreadyOfTheAccountInAnotherCase_answersTheSameEntryWithoutNotice() {
+        when(emailRateLimiter.checkVerifyRate("SECOND@example.org")).thenReturn(Mono.empty());
+        when(otpService.verify("SECOND@example.org", "123456", OtpPurpose.ADD_EMAIL)).thenReturn(Mono.just(
+                EmailVerification.create("SECOND@example.org", "hash", Instant.now().plusSeconds(600))));
+        when(userRepository.lockEmailIgnoreCase("SECOND@example.org")).thenReturn(Mono.empty());
+        when(userRepository.findAllByEmailIgnoreCase("SECOND@example.org")).thenReturn(Flux.just(user));
+        when(emailRateLimiter.resetForEmail("SECOND@example.org")).thenReturn(Mono.empty());
+
+        StepVerifier.create(workflow.add(session, "SECOND@example.org", "123456"))
+                .assertNext(added -> {
+                    assertThat(added.created()).isFalse();
+                    assertThat(added.entry().email().id()).isEqualTo(secondary.id());
+                })
+                .verifyComplete();
+        verify(accountEmailRepository, never()).insert(any());
+        verify(notices, never()).added(any(), any(), anyString());
+    }
+
+    @Test
+    void add_emailOfAnotherAccount_isEmailInUseAndStoresNothing() {
+        codeAccepted();
+        var other = WalletUser.create(NEW_EMAIL, new byte[WalletUser.USER_HANDLE_LENGTH]);
+        when(userRepository.findAllByEmailIgnoreCase(NEW_EMAIL)).thenReturn(Flux.just(other));
+
+        StepVerifier.create(workflow.add(session, NEW_EMAIL, "123456")).expectError(EmailInUseException.class).verify();
+        verify(accountEmailRepository, never()).insert(any());
+    }
+
+    @Test
+    void add_insertLosesTheRace_isEmailInUse() {
+        codeAccepted();
+        when(userRepository.findAllByEmailIgnoreCase(NEW_EMAIL)).thenReturn(Flux.empty());
+        when(accountEmailRepository.insert(any())).thenReturn(Mono.just(false));
+
+        StepVerifier.create(workflow.add(session, NEW_EMAIL, "123456")).expectError(EmailInUseException.class).verify();
+        verify(notices, never()).added(any(), any(), anyString());
+    }
+
+    @Test
+    void add_accountWithTheMaximumOfEmails_isTooManyEmails() {
+        codeAccepted();
+        when(userRepository.findAllByEmailIgnoreCase(NEW_EMAIL)).thenReturn(Flux.empty());
+        when(accountEmailRepository.findByUserId(user.getId())).thenReturn(Flux.just(noticesEmail, secondary,
+                AccountEmail.create(user.getId(), "c@x.org"), AccountEmail.create(user.getId(), "d@x.org"),
+                AccountEmail.create(user.getId(), "e@x.org")));
+
+        StepVerifier.create(workflow.add(session, NEW_EMAIL, "123456")).expectError(TooManyEmailsException.class).verify();
+        verify(accountEmailRepository, never()).insert(any());
+    }
+
+    @Test
+    void add_lockedPasskey_isRefusedBeforeTheCodeIsChecked() {
+        when(passkeyLock.requireFullPermissions(session))
+                .thenReturn(Mono.error(new PasskeyLockedException(Instant.now().plusSeconds(3600))));
+        var codeChecked = new java.util.concurrent.atomic.AtomicBoolean();
+        when(emailRateLimiter.checkVerifyRate(NEW_EMAIL)).thenReturn(Mono.empty());
+        when(otpService.verify(NEW_EMAIL, "123456", OtpPurpose.ADD_EMAIL)).thenReturn(Mono.fromCallable(() -> {
+            codeChecked.set(true);
+            return EmailVerification.create(NEW_EMAIL, "hash", Instant.now().plusSeconds(600));
+        }));
+
+        StepVerifier.create(workflow.add(session, NEW_EMAIL, "123456")).expectError(PasskeyLockedException.class).verify();
+        assertThat(codeChecked).isFalse();
+        verify(accountEmailRepository, never()).insert(any());
+    }
+
+    @Test
+    void add_rejectedCode_isAuditedWithItsReasonAndAddsNothing() {
+        when(emailRateLimiter.checkVerifyRate(NEW_EMAIL)).thenReturn(Mono.empty());
+        var rejections = Map.of("invalid_code", new InvalidOtpException(), "expired_code", new OtpExpiredException(),
+                "too_many_attempts", new TooManyAttemptsException());
+        rejections.forEach((reason, error) -> {
+            when(otpService.verify(NEW_EMAIL, "000000", OtpPurpose.ADD_EMAIL)).thenReturn(Mono.error(error));
+
+            StepVerifier.create(workflow.add(session, NEW_EMAIL, "000000")).expectError(error.getClass()).verify();
+            verify(auditService).record(eq(AuthAuditEvents.ENTITY_EMAIL_VERIFICATION), any(),
+                    eq(AuthAuditEvents.EMAIL_CODE_REJECTED), eq(user.getId()), eq(Map.of("reason", reason)));
+        });
+        verify(accountEmailRepository, never()).insert(any());
+    }
+
+    // --- changeNotices
+
+    @Test
+    void changeNotices_secondaryEmail_becomesTheNoticesEmailIsAuditedAndBothAreTold() {
+        when(accountEmailRepository.findByIdAndUserId(secondary.id(), user.getId())).thenReturn(Mono.just(secondary));
+        when(userRepository.changeNoticesEmail(user.getId(), secondary.email())).thenReturn(Mono.just(true));
+        when(notices.noticesChanged(user, "ana@example.com", secondary.email())).thenReturn(Mono.empty());
+
+        StepVerifier.create(workflow.changeNotices(session, secondary.id())).verifyComplete();
+        verify(auditService).record(AuthAuditEvents.ENTITY_ACCOUNT_EMAIL, secondary.id(),
+                AuthAuditEvents.NOTICES_EMAIL_CHANGED, user.getId(), Map.of());
+        verify(notices).noticesChanged(user, "ana@example.com", secondary.email());
+    }
+
+    @Test
+    void changeNotices_alreadyTheNoticesEmail_changesAndSendsNothing() {
+        when(accountEmailRepository.findByIdAndUserId(noticesEmail.id(), user.getId()))
+                .thenReturn(Mono.just(noticesEmail));
+
+        StepVerifier.create(workflow.changeNotices(session, noticesEmail.id())).verifyComplete();
+        verify(userRepository, never()).changeNoticesEmail(any(), anyString());
+        verify(notices, never()).noticesChanged(any(), anyString(), anyString());
+    }
+
+    @Test
+    void changeNotices_unknownOrAnotherAccountsEmail_isNotFound() {
+        var id = UUID.randomUUID();
+        when(accountEmailRepository.findByIdAndUserId(id, user.getId())).thenReturn(Mono.empty());
+
+        StepVerifier.create(workflow.changeNotices(session, id)).expectError(AccountEmailNotFoundException.class).verify();
+        verify(userRepository, never()).changeNoticesEmail(any(), anyString());
+    }
+
+    @Test
+    void changeNotices_accountGone_isInvalidSession() {
+        when(userRepository.lockById(user.getId())).thenReturn(Mono.empty());
+
+        StepVerifier.create(workflow.changeNotices(session, secondary.id()))
+                .expectError(InvalidSessionException.class).verify();
     }
 }

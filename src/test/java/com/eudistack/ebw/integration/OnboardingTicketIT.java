@@ -131,6 +131,10 @@ class OnboardingTicketIT extends IntegrationTestBase {
         }
     }
 
+    /** The columns that point at what a "it was not me" row undoes: the only ones a test row may set. */
+    private static final java.util.Set<String> DISAVOWAL_TARGET_COLUMNS =
+            java.util.Set.of("target_email_id", "target_wallet_instance_id");
+
     private static long countInTestTenant(String where) {
         return count(TEST_TENANT + "_business_wallet", where);
     }
@@ -519,16 +523,27 @@ class OnboardingTicketIT extends IntegrationTestBase {
 
     /** A "it was not me" row of {@code kind} for the account, with a token; {@code targetColumn} may be null (PASSKEY). */
     private String disavowalRow(String email, String kind, String targetColumn, String targetId) {
+        if (targetColumn != null && !DISAVOWAL_TARGET_COLUMNS.contains(targetColumn)) {
+            throw new IllegalArgumentException("Unknown target column: " + targetColumn);
+        }
         var token = "nm" + System.nanoTime() + "abcdefghijklmnopqrstuvwxyz";
         var schema = TEST_TENANT + "_business_wallet";
-        try (Connection conn = DriverManager.getConnection(postgres.getJdbcUrl(), "test", "test")) {
-            var inserted = conn.createStatement().executeUpdate("INSERT INTO " + schema + ".onboarding_disavowal"
-                    + " (id, token_hash, user_id, requested_by, registered_at, account_created, expires_at, kind"
-                    + (targetColumn == null ? "" : ", " + targetColumn) + ")"
-                    + " SELECT gen_random_uuid(), '" + sha256(token) + "', u.id, 'holder', now(), false,"
-                    + " now() + interval '7 days', '" + kind + "'" + (targetId == null ? "" : ", '" + targetId + "'")
-                    + " FROM " + schema + ".wallet_user u WHERE u.email = '" + email + "'");
-            assertThat(inserted).isEqualTo(1);
+        var sql = "INSERT INTO " + schema + ".onboarding_disavowal"
+                + " (id, token_hash, user_id, requested_by, registered_at, account_created, expires_at, kind"
+                + (targetColumn == null ? "" : ", " + targetColumn) + ")"
+                + " SELECT gen_random_uuid(), ?, u.id, 'holder', now(), false, now() + interval '7 days', ?"
+                + (targetColumn == null ? "" : ", ?::uuid")
+                + " FROM " + schema + ".wallet_user u WHERE u.email = ?";
+        try (Connection conn = DriverManager.getConnection(postgres.getJdbcUrl(), "test", "test");
+             var statement = conn.prepareStatement(sql)) {
+            int index = 1;
+            statement.setString(index++, sha256(token));
+            statement.setString(index++, kind);
+            if (targetColumn != null) {
+                statement.setString(index++, targetId);
+            }
+            statement.setString(index, email);
+            assertThat(statement.executeUpdate()).isEqualTo(1);
         } catch (SQLException e) {
             throw new IllegalStateException(e);
         }
