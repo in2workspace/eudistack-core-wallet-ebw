@@ -12,9 +12,16 @@ public class EmailVerification {
     private Instant expiresAt;
     private boolean used;
     private Instant createdAt;
+    private final OtpPurpose purpose;
 
     public EmailVerification(UUID id, String userEmail, String codeHash, int attempts,
                              Instant expiresAt, boolean used, Instant createdAt) {
+        this(id, userEmail, codeHash, attempts, expiresAt, used, createdAt, OtpPurpose.SIGN_IN);
+    }
+
+    @SuppressWarnings("java:S107")
+    public EmailVerification(UUID id, String userEmail, String codeHash, int attempts,
+                             Instant expiresAt, boolean used, Instant createdAt, OtpPurpose purpose) {
         this.id = id;
         this.userEmail = userEmail;
         this.codeHash = codeHash;
@@ -22,10 +29,17 @@ public class EmailVerification {
         this.expiresAt = expiresAt;
         this.used = used;
         this.createdAt = createdAt;
+        this.purpose = purpose;
     }
 
     public static EmailVerification create(String userEmail, String codeHash, Instant expiresAt) {
-        return new EmailVerification(UUID.randomUUID(), userEmail, codeHash, 0, expiresAt, false, Instant.now());
+        return create(userEmail, codeHash, expiresAt, OtpPurpose.SIGN_IN);
+    }
+
+    public static EmailVerification create(String userEmail, String codeHash, Instant expiresAt,
+                                           OtpPurpose purpose) {
+        return new EmailVerification(UUID.randomUUID(), userEmail, codeHash, 0, expiresAt, false, Instant.now(),
+                purpose);
     }
 
     public boolean isExpired() {
@@ -47,4 +61,5 @@ public class EmailVerification {
     public Instant getExpiresAt() { return expiresAt; }
     public boolean isUsed() { return used; }
     public Instant getCreatedAt() { return createdAt; }
+    public OtpPurpose getPurpose() { return purpose; }
 }

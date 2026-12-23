@@ -1,6 +1,7 @@
 package com.eudistack.ebw.domain.spi;
 
 import com.eudistack.ebw.domain.model.AccountCompleteNotice;
+import com.eudistack.ebw.domain.model.AccountEmailNotice;
 import com.eudistack.ebw.domain.model.AccountCreatedNotice;
 import com.eudistack.ebw.domain.model.NewDeviceNotice;
 import com.eudistack.ebw.domain.model.NewPasskeyNotice;
@@ -42,4 +43,7 @@ public interface EmailSender {
 
     /** Tells the holder that a new device was registered in the account (EUD-15 FR-08, "Dispositivo nuevo"). */
     Mono<Void> sendNewDeviceNotice(String email, NewDeviceNotice notice, Locale locale);
+
+    /** Tells the holder that an email was added to or removed from the account, or that the notices email changed. */
+    Mono<Void> sendAccountEmailNotice(String email, AccountEmailNotice notice, Locale locale);
 }

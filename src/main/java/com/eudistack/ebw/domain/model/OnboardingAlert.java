@@ -11,8 +11,15 @@ import java.time.Instant;
  * @param registeredAt   when the passkey was registered with the ticket
  * @param accountCreated {@code true} if the ticket created the account, {@code false} if it already
  *                       existed (EUD-315 decision P17, provisional texts)
+ * @param kind           what the holder undid: the text of the alert depends on it
  */
-public record OnboardingAlert(String maskedEmail, Instant registeredAt, boolean accountCreated) {
+public record OnboardingAlert(String maskedEmail, Instant registeredAt, boolean accountCreated,
+                              OnboardingDisavowal.Kind kind) {
+
+    /** A passkey: the alert of every disavowal before there were kinds. */
+    public OnboardingAlert(String maskedEmail, Instant registeredAt, boolean accountCreated) {
+        this(maskedEmail, registeredAt, accountCreated, OnboardingDisavowal.Kind.PASSKEY);
+    }
 
     /** Keeps the first letter and the domain: the tenant can find the case without the full email. */
     public static String mask(String email) {

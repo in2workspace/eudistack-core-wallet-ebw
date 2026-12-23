@@ -12,9 +12,10 @@ public interface SpringEmailVerificationRepository extends ReactiveCrudRepositor
 
     // No expiry filter: OtpService must see an expired row to raise OtpExpiredException
     // instead of treating it as "no code" (#1061173).
-    Mono<EmailVerificationEntity> findFirstByUserEmailAndUsedFalseOrderByCreatedAtDesc(String email);
+    Mono<EmailVerificationEntity> findFirstByUserEmailAndPurposeAndUsedFalseOrderByCreatedAtDesc(String email,
+                                                                                                  String purpose);
 
     @Modifying
-    @Query("UPDATE email_verification SET used = true, replaced_at = now() WHERE user_email = :email AND used = false")
-    Mono<Void> invalidateByEmail(String email);
+    @Query("UPDATE email_verification SET used = true, replaced_at = now() WHERE user_email = :email AND purpose = :purpose AND used = false")
+    Mono<Void> invalidateByEmail(String email, String purpose);
 }

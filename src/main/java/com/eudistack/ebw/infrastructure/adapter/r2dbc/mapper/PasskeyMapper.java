@@ -20,7 +20,8 @@ public final class PasskeyMapper {
                 entity.getAttestedCredentialData(), entity.getAaguid(), entity.getSignCount(),
                 readTransports(entity.getTransports()), entity.isUvInitialized(), entity.isBackupEligible(),
                 entity.isBackupState(), entity.getAttestationFormat(), entity.isPrfEnabled(),
-                entity.getDisplayName(), entity.getUserAgent(), entity.getCreatedAt(), entity.getLastUsedAt());
+                entity.getDisplayName(), entity.getUserAgent(), entity.getCreatedAt(), entity.getLastUsedAt(),
+                entity.getLockedUntil());
     }
 
     public static UserPasskeyEntity toEntity(UserPasskey domain) {
@@ -41,6 +42,7 @@ public final class PasskeyMapper {
         entity.setUserAgent(domain.getUserAgent());
         entity.setCreatedAt(domain.getCreatedAt());
         entity.setLastUsedAt(domain.getLastUsedAt());
+        entity.setLockedUntil(domain.getLockedUntil());
         return entity;
     }
 

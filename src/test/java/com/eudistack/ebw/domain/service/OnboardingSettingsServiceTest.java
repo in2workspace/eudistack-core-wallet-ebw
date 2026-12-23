@@ -178,4 +178,12 @@ class OnboardingSettingsServiceTest {
                         .hasMessageContaining(OnboardingSettingsService.WALLET_URL))
                 .verify();
     }
+
+    @ParameterizedTest
+    @CsvSource({"true,true", "TRUE,true", "' true ',true", "false,false", "yes,false", "'',false"})
+    void existingAccountRegistration_onlyTrueTurnsItOn(String value, boolean expected) {
+        config(OnboardingSettingsService.EXISTING_ACCOUNT_REGISTRATION, value);
+
+        StepVerifier.create(service.existingAccountRegistration()).expectNext(expected).verifyComplete();
+    }
 }

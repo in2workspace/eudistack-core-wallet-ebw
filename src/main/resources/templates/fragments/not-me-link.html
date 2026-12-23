@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="es">
+<head>
+    <title>No he sido yo</title>
+</head>
+<body>
+<!--
+  "It was not me" of the notice of an added email and of a new device: the single-use link of the notice, its expiry,
+  and what to do about a copy of a credential (the wallet never asks the issuer to revoke it: the holder does).
+  Only when the tenant has ebw.wallet_url (disavowalUrl). Same look as the link of account-created-email.
+-->
+<table th:fragment="link(url, expiresAt)" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+       style="width: 100%; margin-top: 24px;">
+    <tr>
+        <td align="left" style="padding: 20px 24px; border: 1px solid #B6CAEC; border-radius: 6px; font-family: 'Blinker', Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.5; color: #000000; text-align: left;">
+            <p style="margin: 0 0 4px 0; font-size: 16px; font-weight: 700;" th:text="#{email.account-created.question}">¿No has sido tú?</p>
+            <p style="margin: 0 0 12px 0; font-size: 14px;">
+                <a th:href="${url}" href="#" target="_blank" style="color: #2D58A7; font-weight: 600;"
+                   th:text="#{email.account-created.button}">No he sido yo</a>
+                <span th:text="#{email.account-created.expiry(${expiresAt})}">El enlace caduca el 06/11/2026.</span>
+            </p>
+            <p style="margin: 0; font-size: 14px;" th:text="#{email.not-me.issuer}">Si no has pedido una copia de una credencial, pide a su emisor que la revoque.</p>
+        </td>
+    </tr>
+</table>
+</body>
+</html>

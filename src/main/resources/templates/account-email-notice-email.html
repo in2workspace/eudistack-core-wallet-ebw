@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:lang="${#locale.language}" lang="es">
+<head th:replace="~{fragments/email-layout :: head(title=#{${subjectKey}})}">
+    <title>Se ha añadido un correo a tu cartera</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #ffffff; font-family: 'Blinker', Arial, Helvetica, sans-serif;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color: #ffffff;">
+    <tr>
+        <td align="center" style="padding: 24px 10px;">
+            <table role="presentation" width="640" cellspacing="0" cellpadding="0" border="0" style="width: 100%; max-width: 640px; background-color: #ffffff; border-radius: 8px; overflow: hidden;">
+                <tr th:replace="~{fragments/email-layout :: header(${branding}, #{email.greeting}, 'font-size: 18px; line-height: 1.5; margin-bottom: 8px;')}"></tr>
+
+                <!-- CONTENT: a change in the emails of the account. The other address is always masked. -->
+                <tr>
+                    <td align="center" style="padding: 12px 40px 32px 40px; font-family: 'Blinker', Arial, Helvetica, sans-serif; font-size: 16px; line-height: 1.5; color: #000000; text-align: center;">
+                        <p class="break-long" style="margin: 0 0 16px 0; font-size: 14px; font-weight: 400; overflow-wrap: anywhere;" th:text="#{${bodyKey}(${date}, ${time}, ${maskedEmail})}">El 30/10/2026 a las 10:42 se añadió la dirección a***@example.org a tu cartera.</p>
+                        <p style="margin: 0; font-size: 14px; font-weight: 400;" th:text="#{${hintKey}}">Si has sido tú, no tienes que hacer nada.</p>
+                        <th:block th:if="${disavowalUrl != null}"><th:block th:replace="~{fragments/not-me-link :: link(${disavowalUrl}, ${linkExpiresAt})}"></th:block></th:block>
+                    </td>
+                </tr>
+
+                <tr th:replace="~{fragments/email-layout :: footer(${branding}, ~{::footerText})}">
+                    <td>
+                        <span th:fragment="footerText"></span>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+</table>
+</body>
+</html>

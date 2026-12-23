@@ -171,6 +171,20 @@ public abstract class IntegrationTestBase {
         lenient().when(emailSender.sendNewPasskeyNotice(anyString(), any(), any())).thenReturn(Mono.empty());
         lenient().when(emailSender.sendAccountCompleteNotice(anyString(), any(), any())).thenReturn(Mono.empty());
         lenient().when(emailSender.sendNewDeviceNotice(anyString(), any(), any())).thenReturn(Mono.empty());
+        lenient().when(emailSender.sendAccountEmailNotice(anyString(), any(), any())).thenReturn(Mono.empty());
+    }
+
+    /**
+     * Emails that tell the holder a passkey was added, sent to {@code email} so far: the new-passkey email, or the
+     * one with the "it was not me" link. {@link #TEST_TENANT} has {@code ebw.wallet_url} only when another test class
+     * of the same run configured it, so a test of this tenant cannot tell which of the two goes.
+     */
+    protected long keyAddedEmailsTo(String email) {
+        return org.mockito.Mockito.mockingDetails(emailSender).getInvocations().stream()
+                .filter(call -> call.getMethod().getName().equals("sendNewPasskeyNotice")
+                        || call.getMethod().getName().equals("sendAccountCreatedNotice"))
+                .filter(call -> email.equals(call.getArgument(0)))
+                .count();
     }
 
     /** Origin of the Wallet App of {@link #TEST_TENANT}; its Relying Party is {@link #TEST_RP_ID}. */

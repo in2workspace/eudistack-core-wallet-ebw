@@ -33,6 +33,9 @@ import java.time.format.DateTimeParseException;
  *       App is served on a path of the tenant host ({@code /wallet}) and this service on another
  *       ({@code /business-wallet}), so the address is neither the WebAuthn {@code rpId} nor the origin
  *       of the request. Required for onboarding tickets; no default.</li>
+ *   <li>{@value #EXISTING_ACCOUNT_REGISTRATION}: {@code true} to let the holder of an onboarding ticket sign in
+ *       or register a key in an account that already has keys; default {@code false}. Only effective with
+ *       passkey-bound custody (see {@code ExistingAccountRegistrationPolicy}).</li>
  * </ul>
  */
 public class OnboardingSettingsService {
@@ -44,6 +47,7 @@ public class OnboardingSettingsService {
     public static final String MODE = "ebw.onboarding.mode";
     public static final String SIGNUP_URL = "ebw.onboarding.signup_url";
     public static final String WALLET_URL = "ebw.wallet_url";
+    public static final String EXISTING_ACCOUNT_REGISTRATION = "ebw.onboarding.existing_account_registration";
 
     private static final Logger log = LoggerFactory.getLogger(OnboardingSettingsService.class);
 
@@ -84,6 +88,12 @@ public class OnboardingSettingsService {
                 ? Mono.just(settings.walletUrl())
                 : Mono.deferContextual(ctx -> Mono.error(new TenantConfigMissingException(
                         ctx.getOrDefault(ReactorContextKeys.TENANT_DOMAIN, "unknown"), WALLET_URL))));
+    }
+
+    /** Whether the tenant turned on {@value #EXISTING_ACCOUNT_REGISTRATION}; anything but {@code true} is off. */
+    public Mono<Boolean> existingAccountRegistration() {
+        return tenantConfigService.getStringOrDefault(EXISTING_ACCOUNT_REGISTRATION, "")
+                .map(value -> "true".equalsIgnoreCase(value.trim()));
     }
 
     private static Duration parseDuration(String raw, String key, Duration defaultValue, Duration max) {

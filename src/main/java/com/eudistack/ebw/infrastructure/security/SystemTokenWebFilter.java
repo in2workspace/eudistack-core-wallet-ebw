@@ -21,7 +21,7 @@ import org.springframework.web.util.pattern.PathPatternParser;
 import reactor.core.publisher.Mono;
 
 /**
- * Authenticates {@code POST /onboarding-tickets}, and {@code GET} and {@code DELETE /onboarding-tickets/{id}}, with a system token of the tenant's Verifier
+ * Authenticates {@code POST /onboarding-tickets}, {@code POST /onboarding-tickets/email-check}, and {@code GET} and {@code DELETE /onboarding-tickets/{id}}, with a system token of the tenant's Verifier
  * (design §2.6, AD-9). Only those routes: the session filter never accepts a system token (it is
  * not signed by this service), and this filter never accepts a session token (its {@code iss} is
  * not the Verifier's). The route is in {@link PublicRoutes} so the session chain lets it through.
@@ -46,6 +46,8 @@ public class SystemTokenWebFilter implements WebFilter, Ordered {
      * variants Spring still routes to the controller (path parameters such as {@code ;x=1}).
      */
     private static final PathPattern ONBOARDING_TICKETS = PathPatternParser.defaultInstance.parse(ONBOARDING_TICKETS_PATH);
+    /** Whether an email may be used by a person (C3): same system token. */
+    private static final PathPattern ONBOARDING_EMAIL_CHECK = PathPatternParser.defaultInstance.parse(ONBOARDING_TICKETS_PATH + "/email-check");
     /** One ticket: status (GET, and HEAD that WebFlux routes to it) and withdrawal (DELETE). */
     private static final PathPattern ONBOARDING_TICKET = PathPatternParser.defaultInstance.parse(ONBOARDING_TICKETS_PATH + "/*");
     /** After the Spring Security chain (-100) and the tenant filter (-200). */
@@ -102,7 +104,7 @@ public class SystemTokenWebFilter implements WebFilter, Ordered {
         var path = request.getPath().pathWithinApplication();
         var method = request.getMethod();
         if (HttpMethod.POST.equals(method)) {
-            return ONBOARDING_TICKETS.matches(path);
+            return ONBOARDING_TICKETS.matches(path) || ONBOARDING_EMAIL_CHECK.matches(path);
         }
         return ONBOARDING_TICKET.matches(path)
                 && (HttpMethod.GET.equals(method) || HttpMethod.HEAD.equals(method) || HttpMethod.DELETE.equals(method));

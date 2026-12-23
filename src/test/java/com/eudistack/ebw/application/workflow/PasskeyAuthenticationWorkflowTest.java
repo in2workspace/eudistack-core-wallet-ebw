@@ -14,6 +14,7 @@ import com.eudistack.ebw.domain.model.exception.AuthenticationFailedException;
 import com.eudistack.ebw.domain.model.exception.InvalidTicketException;
 import com.eudistack.ebw.domain.model.exception.UnknownCredentialException;
 import com.eudistack.ebw.domain.model.exception.WebAuthnVerificationException;
+import com.eudistack.ebw.domain.repository.OnboardingPreregistrationRepository;
 import com.eudistack.ebw.domain.repository.UserPasskeyRepository;
 import com.eudistack.ebw.domain.repository.WalletUserRepository;
 import com.eudistack.ebw.domain.repository.WebAuthnCeremonyRepository;
@@ -66,6 +67,10 @@ class PasskeyAuthenticationWorkflowTest {
     @Mock private TransactionRunner transactionRunner;
 
     @org.mockito.Mock private EmailLocales emailLocales;
+    @Mock private OnboardingPreregistrationRepository preregistrationRepository;
+    @Mock private PersonBinding personBinding;
+    @Mock private AccountEmailNotices accountEmailNotices;
+    @Mock private ExistingAccountRegistrationPolicy existingAccountPolicy;
     private PasskeyAuthenticationWorkflow workflow;
     private WalletUser user;
     private UserPasskey passkey;
@@ -76,7 +81,9 @@ class PasskeyAuthenticationWorkflowTest {
     void setUp() {
         workflow = new PasskeyAuthenticationWorkflow(ticketService, userRepository, passkeyRepository,
                 ceremonyRepository, settingsService, webAuthnVerifier, randomGenerator, sessionOpener, auditService,
-                transactionRunner, emailLocales);
+                transactionRunner, emailLocales, preregistrationRepository, personBinding, accountEmailNotices,
+                existingAccountPolicy);
+        org.mockito.Mockito.lenient().when(existingAccountPolicy.isEffective()).thenReturn(Mono.just(true));
         org.mockito.Mockito.lenient().when(emailLocales.rememberRequestLanguage(org.mockito.ArgumentMatchers.any()))
                 .thenReturn(Mono.empty());
         user = TestPasskeys.user("holder@example.com");

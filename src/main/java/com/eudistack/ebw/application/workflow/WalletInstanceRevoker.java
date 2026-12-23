@@ -56,11 +56,16 @@ public class WalletInstanceRevoker {
 
     /** Revokes, as {@code DISAVOWAL}, the active instances registered with the passkey. Emits the sessions ended. */
     public Flux<UUID> revokeRegisteredWith(UUID passkeyId, UUID userId) {
+        return revokeRegisteredWith(passkeyId, userId, RevokedBy.DISAVOWAL);
+    }
+
+    /** Revokes the active instances registered with the passkey, as {@code revokedBy}. Emits the sessions ended. */
+    public Flux<UUID> revokeRegisteredWith(UUID passkeyId, UUID userId, RevokedBy revokedBy) {
         // Read whole before the effects run: they use the same connection of the caller's transaction.
-        return instanceRepository.revokeActiveByRegisteredPasskey(passkeyId, userId, RevokedBy.DISAVOWAL)
+        return instanceRepository.revokeActiveByRegisteredPasskey(passkeyId, userId, revokedBy)
                 .collectList()
                 .flatMapMany(Flux::fromIterable)
-                .concatMap(instanceId -> afterMarkedRevoked(instanceId, userId, RevokedBy.DISAVOWAL, userId))
+                .concatMap(instanceId -> afterMarkedRevoked(instanceId, userId, revokedBy, userId))
                 .flatMapIterable(sessions -> sessions);
     }
 

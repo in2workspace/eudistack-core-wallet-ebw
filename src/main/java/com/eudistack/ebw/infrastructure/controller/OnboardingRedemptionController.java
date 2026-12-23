@@ -3,19 +3,18 @@ package com.eudistack.ebw.infrastructure.controller;
 import com.eudistack.ebw.application.workflow.DisavowOnboardingWorkflow;
 import com.eudistack.ebw.application.workflow.RedeemOnboardingTicketWorkflow;
 import com.eudistack.ebw.infrastructure.controller.dto.DisavowOnboardingRequest;
+import com.eudistack.ebw.infrastructure.controller.dto.DisavowOnboardingResponse;
 import com.eudistack.ebw.infrastructure.controller.dto.RedeemOnboardingTicketRequest;
 import com.eudistack.ebw.infrastructure.controller.dto.RedeemOnboardingTicketResponse;
 import com.eudistack.ebw.infrastructure.security.ActiveSessionChecker;
 import com.eudistack.ebw.infrastructure.security.JwtAuthenticationToken;
 import jakarta.validation.Valid;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
 
@@ -43,11 +42,14 @@ public class OnboardingRedemptionController {
         this.activeSessionChecker = activeSessionChecker;
     }
 
-    /** "It was not me" from the new-account email: needs no session and never starts one (FR-32). */
+    /**
+     * "It was not me" from the email of a new account, a new passkey, an added email or a new device: needs no
+     * session and never starts one (FR-32). Answers what it undid: {@code PASSKEY}, {@code EMAIL} or {@code DEVICE}, or
+     * {@code NONE} when the email of the link is the notices email and stays.
+     */
     @PostMapping("/disavowals")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public Mono<Void> disavow(@Valid @RequestBody DisavowOnboardingRequest request) {
-        return disavowWorkflow.disavow(request.token());
+    public Mono<DisavowOnboardingResponse> disavow(@Valid @RequestBody DisavowOnboardingRequest request) {
+        return disavowWorkflow.disavow(request.token()).map(DisavowOnboardingResponse::from);
     }
 
     /**

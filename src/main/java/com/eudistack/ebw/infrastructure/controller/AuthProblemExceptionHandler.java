@@ -1,11 +1,14 @@
 package com.eudistack.ebw.infrastructure.controller;
 
 import com.eudistack.ebw.domain.model.exception.AuthenticationFailedException;
+import com.eudistack.ebw.domain.model.exception.EmailOfAnotherPersonException;
 import com.eudistack.ebw.domain.model.exception.InvalidDisavowalTokenException;
 import com.eudistack.ebw.domain.model.exception.InvalidOnboardingRequestException;
+import com.eudistack.ebw.domain.model.exception.LinkUnavailableException;
 import com.eudistack.ebw.domain.model.exception.NoAccountException;
 import com.eudistack.ebw.domain.model.exception.InvalidOtpException;
 import com.eudistack.ebw.domain.model.exception.InvalidSessionException;
+import com.eudistack.ebw.domain.model.exception.PasskeyLockedException;
 import com.eudistack.ebw.domain.model.exception.InvalidTicketException;
 import com.eudistack.ebw.domain.model.exception.OnboardingDisabledException;
 import com.eudistack.ebw.domain.model.exception.OnboardingTicketNotFoundException;
@@ -82,6 +85,18 @@ public class AuthProblemExceptionHandler {
         return problem(HttpStatus.FORBIDDEN, AuthProblems.ONBOARDING_DISABLED);
     }
 
+    /** The email is in the account of another person (C3): nothing was stored. */
+    @ExceptionHandler(EmailOfAnotherPersonException.class)
+    public ResponseEntity<ProblemDetail> handleEmailOfAnotherPerson(EmailOfAnotherPersonException ex) {
+        return problem(HttpStatus.CONFLICT, AuthProblems.EMAIL_OF_ANOTHER_PERSON);
+    }
+
+    /** The "it was not me" link cannot be promised: the key is not added. */
+    @ExceptionHandler(LinkUnavailableException.class)
+    public ResponseEntity<ProblemDetail> handleLinkUnavailable(LinkUnavailableException ex) {
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, AuthProblems.SERVICE_UNAVAILABLE);
+    }
+
     @ExceptionHandler(OnboardingTicketNotFoundException.class)
     public ResponseEntity<ProblemDetail> handleTicketNotFound(OnboardingTicketNotFoundException ex) {
         return problem(HttpStatus.NOT_FOUND, AuthProblems.TICKET_NOT_FOUND);
@@ -146,6 +161,14 @@ public class AuthProblemExceptionHandler {
                 .contentType(MediaType.APPLICATION_PROBLEM_JSON)
                 .header(HttpHeaders.SET_COOKIE, refreshCookies.clear().toString())
                 .body(AuthProblems.of(HttpStatus.UNAUTHORIZED, AuthProblems.INVALID_SESSION));
+    }
+
+    /** Ending the other sessions with a passkey that is still locked. */
+    @ExceptionHandler(PasskeyLockedException.class)
+    public ResponseEntity<ProblemDetail> handlePasskeyLocked(PasskeyLockedException ex) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(AuthProblems.passkeyLocked(ex.getAvailableAt()));
     }
 
     @ExceptionHandler(MissingWalletRequestHeaderException.class)

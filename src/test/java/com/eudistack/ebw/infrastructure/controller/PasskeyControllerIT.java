@@ -334,7 +334,7 @@ class PasskeyControllerIT {
 
         var status = deleteWithAuth(target, VALID_TOKEN).returnResult(String.class).getStatus();
 
-        assertThat(status.value()).isEqualTo(404);
+        assertThat(status.value()).isEqualTo(401);
         assertThat(listWithAuth(VALID_TOKEN)
                 .expectStatus().isOk()
                 .expectBodyList(PasskeyResponse.class)
@@ -343,8 +343,9 @@ class PasskeyControllerIT {
                 .containsExactlyInAnyOrder("cred-target", "cred-remaining");
     }
 
-    // EUD-15 AD-4 also removes PATCH /auth/passkeys/{id} and POST /auth/passkeys/{id}/revoke-sessions. /auth/** is
-    // exempt from the instance guard, so nothing else would stop them if a merge brought them back.
+    // EUD-15 AD-4 removes PATCH /auth/passkeys/{id} and POST /auth/passkeys/{id}/revoke-sessions. /auth/** is
+    // exempt from the instance guard, so nothing else would stop them if a merge brought them back. The path of
+    // the removal exists now, so PATCH on it is a method that is not allowed (405).
 
     @Test
     void rename_routeRemoved_neverRenamesThePasskey() throws SQLException {
@@ -359,7 +360,7 @@ class PasskeyControllerIT {
                 .bodyValue(Map.of("displayName", "New Name"))
                 .exchange().returnResult(String.class).getStatus();
 
-        assertThat(status.value()).isEqualTo(404);
+        assertThat(status.value()).isEqualTo(405);
         assertThat(query("SELECT display_name FROM " + SCHEMA + ".user_passkey WHERE id = '" + target + "'"))
                 .isEqualTo("Old Phone");
     }

@@ -2,6 +2,7 @@ package com.eudistack.ebw.infrastructure.adapter.email;
 
 import com.eudistack.ebw.domain.model.AccountCompleteNotice;
 import com.eudistack.ebw.domain.model.AccountCreatedNotice;
+import com.eudistack.ebw.domain.model.AccountEmailNotice;
 import com.eudistack.ebw.domain.model.EmailSettings;
 import com.eudistack.ebw.domain.model.NewDeviceNotice;
 import com.eudistack.ebw.domain.model.NewPasskeyNotice;
@@ -253,6 +254,77 @@ class SmtpEmailSenderTest {
     }
 
     @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "es|No he sido yo|Si no has pedido una copia de una credencial, pide a su emisor que la revoque.",
+            "ca|No he estat jo|Si no has demanat una còpia d&#39;una credencial, demana al seu emissor que la revoqui.",
+            "en|It was not me|If you did not ask for a copy of a credential, ask its issuer to revoke it."})
+    void sendNewDeviceNotice_withLink_hasTheNotMeLinkAndTheIssuerSentence(String language, String button,
+                                                                          String sentence) throws Exception {
+        // D3: the link and the sentence, in every language of the templates
+        when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
+
+        MimeMessage message = capture(sender.sendNewDeviceNotice(TO, new NewDeviceNotice(AT, "Windows · Edge", false,
+                DEVICES, "https://cgcom.eudistack.net/wallet/not-me#tok", Instant.parse("2026-12-25T09:42:00Z")),
+                Locale.of(language)), "cgcom");
+
+        assertThat(htmlOf(message)).doesNotContain("??")
+                .contains("href=\"https://cgcom.eudistack.net/wallet/not-me#tok\"")
+                .contains(button)
+                .contains(sentence);
+    }
+
+    @Test
+    void sendNewDeviceNotice_withoutLink_hasNoNotMeLinkNorSentence() throws Exception {
+        when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
+
+        MimeMessage message = capture(sender.sendNewDeviceNotice(TO,
+                new NewDeviceNotice(AT, "Windows · Edge", false, DEVICES), ES), "cgcom");
+
+        assertThat(htmlOf(message)).doesNotContain("No he sido yo").doesNotContain("copia de una credencial");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "es|No he sido yo|Si no has pedido una copia de una credencial, pide a su emisor que la revoque.",
+            "ca|No he estat jo|Si no has demanat una còpia d&#39;una credencial, demana al seu emissor que la revoqui.",
+            "en|It was not me|If you did not ask for a copy of a credential, ask its issuer to revoke it."})
+    void sendAccountEmailNotice_addedWithLink_hasTheNotMeLinkAndTheIssuerSentence(String language, String button,
+                                                                                String sentence) throws Exception {
+        when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
+
+        MimeMessage message = capture(sender.sendAccountEmailNotice(TO, new AccountEmailNotice(
+                AccountEmailNotice.Kind.ADDED, "n***@example.com", AT, "https://cgcom.eudistack.net/wallet/not-me#tok",
+                Instant.parse("2026-12-25T09:42:00Z")), Locale.of(language)), "cgcom");
+
+        assertThat(htmlOf(message)).doesNotContain("??")
+                .contains("href=\"https://cgcom.eudistack.net/wallet/not-me#tok\"")
+                .contains(button)
+                .contains(sentence);
+    }
+
+    @Test
+    void sendAccountEmailNotice_removed_hasNoNotMeLink() throws Exception {
+        when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
+
+        MimeMessage message = capture(sender.sendAccountEmailNotice(TO, new AccountEmailNotice(
+                AccountEmailNotice.Kind.REMOVED, "n***@example.com", AT), ES), "cgcom");
+
+        assertThat(htmlOf(message)).doesNotContain("No he sido yo").doesNotContain("copia de una credencial");
+    }
+
+    @Test
+    void sendAccountCreatedNotice_holder_hasTheIssuerSentence() throws Exception {
+        when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
+        var notice = new AccountCreatedNotice(AT, "https://cgcom.eudistack.net/not-me#tok",
+                Instant.parse("2026-11-06T09:42:00Z"), true, "iPhone · Safari", "https://cgcom.eudistack.net", 0);
+
+        MimeMessage message = capture(sender.sendAccountCreatedNotice("ana@cgcom.es", notice, ES), "cgcom");
+
+        assertThat(htmlOf(message))
+                .contains("Si no has pedido una copia de una credencial, pide a su emisor que la revoque.");
+    }
+
+    @ParameterizedTest
     @CsvSource({"ca", "en"})
     void sendNewDeviceNotice_otherLanguages_leaveNoKeyUnresolved(String language) throws Exception {
         // Thymeleaf writes a missing key as ??key_locale??: the email must not ship one in any language
@@ -272,7 +344,7 @@ class SmtpEmailSenderTest {
         // FR-29 and EUD-15 AC-09: the new-account email carries the name of the device
         when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
         var notice = new AccountCreatedNotice(AT, "https://cgcom.eudistack.net/not-me#tok",
-                Instant.parse("2026-11-06T09:42:00Z"), true, "iPhone · Safari", "https://cgcom.eudistack.net");
+                Instant.parse("2026-11-06T09:42:00Z"), true, "iPhone · Safari", "https://cgcom.eudistack.net", 0);
 
         MimeMessage message = capture(sender.sendAccountCreatedNotice("ana@cgcom.es", notice, ES), "cgcom");
 
@@ -293,15 +365,71 @@ class SmtpEmailSenderTest {
         // EC-01, P17 (provisional texts)
         when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
         var notice = new AccountCreatedNotice(AT, "https://cgcom.eudistack.net/not-me#tok",
-                Instant.parse("2026-11-06T09:42:00Z"), false, "iPhone · Safari", "https://cgcom.eudistack.net");
+                Instant.parse("2026-11-06T09:42:00Z"), false, "iPhone · Safari", "https://cgcom.eudistack.net", 0);
 
         MimeMessage message = capture(sender.sendAccountCreatedNotice("ana@cgcom.es", notice, Locale.ENGLISH),
                 "cgcom");
 
-        assertThat(message.getSubject()).isEqualTo("A passkey has been added to your CGCOM digital wallet");
+        assertThat(message.getSubject()).isEqualTo("You have a new passkey");
         assertThat(htmlOf(message))
                 .contains("On 30/10/2026 at 10:42 a passkey was added to your wallet, on")
                 .doesNotContain("You created your digital wallet");
+    }
+
+    @Test
+    void sendAccountCreatedNotice_addedPasskeyWithoutDevice_saysTheLockAndHowToSayItWasNotYou() throws Exception {
+        when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
+        var notice = new AccountCreatedNotice(AT, "https://cgcom.eudistack.net/not-me#tok",
+                Instant.parse("2026-11-06T09:42:00Z"), false, null, "https://cgcom.eudistack.net", 7);
+
+        MimeMessage message = capture(sender.sendAccountCreatedNotice("ana@cgcom.es", notice, ES), "cgcom");
+
+        assertThat(message.getSubject()).isEqualTo("Tienes una llave de acceso nueva");
+        assertThat(htmlOf(message))
+                .contains("El 30/10/2026 a las 10:42 se añadió una llave de acceso a tu cartera.")
+                .doesNotContain("en «")
+                .contains("Durante 7 días, esta llave no puede quitar otras llaves, dispositivos ni correos.")
+                .contains("Si no has sido tú, usa el enlace.")
+                .contains("href=\"https://cgcom.eudistack.net/not-me#tok\"");
+    }
+
+    @Test
+    void sendAccountCreatedNotice_addedPasskeyInCatalan_saysTheLock() throws Exception {
+        when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
+        var notice = new AccountCreatedNotice(AT, "https://cgcom.eudistack.net/not-me#tok",
+                Instant.parse("2026-11-06T09:42:00Z"), false, null, "https://cgcom.eudistack.net", 7);
+
+        MimeMessage message = capture(sender.sendAccountCreatedNotice("ana@cgcom.es", notice, Locale.of("ca")),
+                "cgcom");
+
+        assertThat(message.getSubject()).isEqualTo("Tens una clau d'accés nova");
+        assertThat(htmlOf(message)).contains("Durant 7 dies, aquesta clau no pot treure altres claus, dispositius ni correus.")
+                .contains("Si no has estat tu, fes servir l&#39;enllaç.");
+    }
+
+    @Test
+    void sendAccountCreatedNotice_addedPasskeyInEnglish_saysTheLock() throws Exception {
+        when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
+        var notice = new AccountCreatedNotice(AT, "https://cgcom.eudistack.net/not-me#tok",
+                Instant.parse("2026-11-06T09:42:00Z"), false, null, "https://cgcom.eudistack.net", 7);
+
+        MimeMessage message = capture(sender.sendAccountCreatedNotice("ana@cgcom.es", notice, Locale.ENGLISH),
+                "cgcom");
+
+        assertThat(message.getSubject()).isEqualTo("You have a new passkey");
+        assertThat(htmlOf(message)).contains("For 7 days, this passkey cannot remove other passkeys, devices or emails.")
+                .contains("If it was not you, use the link.");
+    }
+
+    @Test
+    void sendAccountCreatedNotice_newAccount_saysNothingOfLockNorOfAnAddedPasskey() throws Exception {
+        when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
+        var notice = new AccountCreatedNotice(AT, "https://cgcom.eudistack.net/not-me#tok",
+                Instant.parse("2026-11-06T09:42:00Z"), true, "iPhone · Safari", "https://cgcom.eudistack.net", 0);
+
+        MimeMessage message = capture(sender.sendAccountCreatedNotice("ana@cgcom.es", notice, ES), "cgcom");
+
+        assertThat(htmlOf(message)).doesNotContain("Durante").doesNotContain("Si no has sido tú, usa el enlace.");
     }
 
     // --- Alerta al contacto de seguridad ---
@@ -336,6 +464,29 @@ class SmtpEmailSenderTest {
                 .contains("The holder of a***@cgcom.es has said they did not add the new passkey to their wallet.")
                 .contains("Added: 30/10/2026 10:42")
                 .doesNotContain("ana.garcia");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "EMAIL|es|Correo de cartera no reconocido|El titular de a***@cgcom.es ha indicado que no añadió un correo a su cartera.|Se ha quitado ese correo de la cuenta",
+            "EMAIL|ca|Correu de cartera no reconegut|El titular de a***@cgcom.es ha indicat que no va afegir un correu a la seva cartera.|S&#39;ha tret aquest correu del compte",
+            "EMAIL|en|Wallet email not recognized|The holder of a***@cgcom.es has said they did not add an email to their wallet.|That email was removed from the account",
+            "DEVICE|es|Dispositivo de cartera no reconocido|El titular de a***@cgcom.es ha indicado que no registró un dispositivo en su cartera.|Se ha desvinculado ese dispositivo y se han cerrado sus sesiones",
+            "DEVICE|ca|Dispositiu de cartera no reconegut|El titular de a***@cgcom.es ha indicat que no va registrar un dispositiu a la seva cartera.|S&#39;ha desvinculat aquest dispositiu i s&#39;han tancat les seves sessions",
+            "DEVICE|en|Wallet device not recognized|The holder of a***@cgcom.es has said they did not register a device in their wallet.|That device was unlinked and its sessions ended"})
+    void sendOnboardingAlert_emailOrDeviceKind_hasItsOwnTextInEveryLanguage(String kind, String language,
+            String subject, String body, String action) throws Exception {
+        when(tenantRegistryRepository.findDisplayName("cgcom")).thenReturn(Mono.just("CGCOM"));
+        var alert = new OnboardingAlert(OnboardingAlert.mask("ana.garcia@cgcom.es"), AT, false,
+                com.eudistack.ebw.domain.model.OnboardingDisavowal.Kind.valueOf(kind));
+
+        MimeMessage message = capture(sender.sendOnboardingAlert("security@cgcom.es", alert, Locale.of(language)),
+                "cgcom");
+
+        assertThat(message.getSubject()).isEqualTo(subject);
+        assertThat(htmlOf(message)).doesNotContain("??").doesNotContain("ana.garcia")
+                .contains(body).contains(action)
+                .doesNotContain("llave de acceso").doesNotContain("passkey").doesNotContain("clau d&#39;accés");
     }
 
     // --- External system access trace ---

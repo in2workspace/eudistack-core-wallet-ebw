@@ -5,6 +5,7 @@ import com.eudistack.ebw.domain.model.IssuedSession;
 import com.eudistack.ebw.domain.model.RegistrationOptions;
 import com.eudistack.ebw.domain.model.RegistrationTicket;
 import com.eudistack.ebw.domain.model.UserPasskey;
+import com.eudistack.ebw.domain.model.VerifiedPasskeyRegistration;
 import com.eudistack.ebw.domain.model.WalletUser;
 import com.eudistack.ebw.domain.model.WebAuthnCeremony;
 import com.eudistack.ebw.domain.model.exception.InvalidTicketException;
@@ -23,10 +24,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 import static com.eudistack.ebw.application.workflow.PasskeyRegistrationSteps.REJECTION_SUBJECT;
@@ -37,11 +40,13 @@ import static com.eudistack.ebw.application.workflow.PasskeyRegistrationSteps.RE
  * <p>The ceremony is consumed before verifying anything. With passkey custody in the tenant, a
  * passkey without PRF is rejected and nothing is stored. Consuming the ticket, storing the passkey
  * and opening the session are one transaction: a failure leaves nothing stored. Rejections are
- * audited outside it. If the account already had a passkey, the new session is marked as owing the
- * new-passkey email in the same transaction (EUD-8 AD-11): the email goes inside the new-device email
- * when the session registers a Wallet Instance, alone when it binds to an existing one, or from the
- * hourly task when the session ends without either (EUD-15). The passkey carries no device name nor
- * user agent: those belong to the Wallet Instance (EUD-15 FR-04).
+ * audited outside it. The account row is locked and its passkey history read inside the transaction, so two
+ * registrations at once never both count as the first. Only the first passkey in the history of the account
+ * (a date that is set once and never cleared) is free: a key registered after the account lost all its keys is
+ * locked too. If the account already had a passkey, the new one is
+ * locked for 7 days ({@link UserPasskey#LOCK_DURATION}) and the holder gets the "it was not me" email right
+ * after the commit ({@link AddedPasskeyNotice}), not when a device is registered nor when the session ends. The
+ * passkey carries no device name nor user agent: those belong to the Wallet Instance (EUD-15 FR-04).
  *
  * <p>A registration ticket of an onboarding pre-registration (EUD-315, design §2.6) is registered by
  * {@link RegisterOnboardingPasskeyWorkflow}. Its options carry the email and the WebAuthn user handle of
@@ -51,6 +56,9 @@ import static com.eudistack.ebw.application.workflow.PasskeyRegistrationSteps.RE
 public class PasskeyRegistrationWorkflow {
 
     private static final Logger log = LoggerFactory.getLogger(PasskeyRegistrationWorkflow.class);
+
+    /** WebAuthn user name of a ticket on an account that has keys: the email is not shown (see {@link #userName}). */
+    static final String NEUTRAL_USER_NAME = "Wallet account";
 
     private final RegistrationTicketService ticketService;
     private final WalletUserRepository userRepository;
@@ -64,10 +72,15 @@ public class PasskeyRegistrationWorkflow {
     private final TransactionRunner transactionRunner;
     private final PasskeyRegistrationSteps steps;
     private final RegisterOnboardingPasskeyWorkflow onboardingRegistration;
+    private final AddedPasskeyNotice addedPasskeyNotice;
 
     /** Input of {@link #register}. {@code replacedRefreshToken} is the refresh cookie of the request, if any. */
     public record RegisterPasskeyCommand(String rawTicket, UUID ceremonyId, String credentialJson,
                                          Boolean prfSupported, String replacedRefreshToken) {}
+
+    /** What the registration transaction stored, for what goes after the commit. */
+    private record Registered(IssuedSession session, UserPasskey passkey, boolean addedToAccountWithPasskeys,
+                              boolean linked) {}
 
     /** Who the passkey is for: the account, or the one an onboarding pre-registration will create. */
     private record Target(UUID userId, byte[] userHandle, String email) {
@@ -100,7 +113,8 @@ public class PasskeyRegistrationWorkflow {
                                        AuthTokenService authTokenService, EmailLocales emailLocales,
                                        AuditService auditService,
                                        TransactionRunner transactionRunner, PasskeyRegistrationSteps steps,
-                                       RegisterOnboardingPasskeyWorkflow onboardingRegistration) {
+                                       RegisterOnboardingPasskeyWorkflow onboardingRegistration,
+                                       AddedPasskeyNotice addedPasskeyNotice) {
         this.ticketService = ticketService;
         this.userRepository = userRepository;
         this.passkeyRepository = passkeyRepository;
@@ -113,6 +127,7 @@ public class PasskeyRegistrationWorkflow {
         this.transactionRunner = transactionRunner;
         this.steps = steps;
         this.onboardingRegistration = onboardingRegistration;
+        this.addedPasskeyNotice = addedPasskeyNotice;
     }
 
     public Mono<RegistrationOptions> startRegistration(String rawTicket) {
@@ -126,9 +141,21 @@ public class PasskeyRegistrationWorkflow {
                                             target.userId(), ticket.id());
                                     return ceremonyRepository.insert(ceremony)
                                             .thenReturn(new RegistrationOptions(ceremony.id(),
-                                                    settings.relyingParty(), target.userHandle(), target.email(),
+                                                    settings.relyingParty(), target.userHandle(),
+                                                    userName(ticket, target, tuple.getT2()),
                                                     ceremony.challenge(), tuple.getT2(), settings.passkeyCustody()));
                                 })));
+    }
+
+    /**
+     * The WebAuthn user name. The ticket of an onboarding pre-registration may come from someone who is not the
+     * holder: for an account that already has keys it never gets the notices email of the account, only a neutral
+     * label. {@code excludeCredentials} still lists the keys of the account, so "already registered here" works.
+     */
+    private static String userName(RegistrationTicket ticket, Target target, List<UserPasskey> passkeys) {
+        return ticket.preregistrationId() != null && target.userId() != null && !passkeys.isEmpty()
+                ? NEUTRAL_USER_NAME
+                : target.email();
     }
 
     /** The account of the ticket or, without one, the account its pre-registration will create. */
@@ -177,20 +204,49 @@ public class PasskeyRegistrationWorkflow {
                     .then(Mono.error(new PasskeyPrfUnsupportedException()));
         }
         return steps.verifyNew(command.credentialJson(), ceremony, settings.relyingParty(), log)
-                .flatMap(verified -> transactionRunner.inTransaction(
-                        ticketService.consume(ticket)
-                                .then(passkeyRepository.countByUserId(user.getId()).defaultIfEmpty(0L))
-                                .flatMap(previousPasskeys -> steps.storePasskey(user, verified, prfSupported)
-                                        .flatMap(passkey -> sessionOpener.open(user, passkey.getId(),
-                                                command.replacedRefreshToken(), "registration"))
-                                        .flatMap(session -> (previousPasskeys > 0
-                                                ? authTokenService.markPasskeyNoticePending(session.sessionId())
-                                                : authTokenService.markFirstPasskey(session.sessionId()))
-                                                .thenReturn(session)))))
+                .zipWith(addedPasskeyNotice.linkability())
+                .flatMap(verifiedAndLinkable -> transactionRunner.inTransaction(
+                        store(command, ticket, user, verifiedAndLinkable.getT1(), prfSupported,
+                                verifiedAndLinkable.getT2())))
                 .doOnError(RegistrationFailedException.class,
                         e -> AuthRejectionLog.log(log, REJECTION_SUBJECT, e.getReason()))
-                // After the commit: the language of the Wallet App for the holder's emails (EUD-8 AD-10).
-                .flatMap(session -> emailLocales.rememberRequestLanguage(user.getId()).thenReturn(session));
+                // After the commit: the language of the Wallet App for the holder's emails (EUD-8 AD-10), and the
+                // email of a passkey added to an account that had one.
+                .flatMap(registered -> emailLocales.rememberRequestLanguage(user.getId())
+                        .then(registered.addedToAccountWithPasskeys()
+                                ? addedPasskeyNotice.send(user, registered.passkey(), registered.linked())
+                                : Mono.<Void>empty())
+                        .thenReturn(registered.session()));
+    }
+
+    /**
+     * Inside the transaction: ticket consumed, account locked, passkeys counted, passkey stored (locked if the
+     * account had one), session opened and, for the first passkey, marked.
+     */
+    private Mono<Registered> store(RegisterPasskeyCommand command, RegistrationTicket ticket, WalletUser user,
+                                   VerifiedPasskeyRegistration verified, boolean prfSupported,
+                                   Optional<Boolean> linkability) {
+        return ticketService.consume(ticket)
+                .then(userRepository.lockById(user.getId()))
+                .then(userRepository.hasPasskeyHistory(user.getId()))
+                .flatMap(hadAny -> {
+                    boolean hadPasskeys = Boolean.TRUE.equals(hadAny);
+                    boolean linkable = AddedPasskeyNotice.resolve(linkability, hadPasskeys);
+                    var now = Instant.now();
+                    return steps.storePasskey(user, verified, prfSupported, UserPasskey.lockUntilFor(hadPasskeys, now))
+                            .flatMap(passkey -> userRepository.recordFirstPasskey(user.getId(), now)
+                                    .thenReturn(passkey))
+                            .flatMap(passkey -> (hadPasskeys && linkable
+                                    ? addedPasskeyNotice.recordDisavowal(passkey)
+                                    : Mono.<Void>empty()).thenReturn(passkey))
+                            .flatMap(passkey -> sessionOpener.open(user, passkey.getId(),
+                                            command.replacedRefreshToken(), "registration")
+                                    .flatMap(session -> (hadPasskeys
+                                            ? Mono.<Void>empty()
+                                            : authTokenService.markFirstPasskey(session.sessionId()))
+                                            .thenReturn(new Registered(session, passkey, hadPasskeys,
+                                                    linkable))));
+                });
     }
 
     /** A ticket without account and without pre-registration never creates one (EC-07). */

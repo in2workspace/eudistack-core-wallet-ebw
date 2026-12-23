@@ -14,6 +14,8 @@ import java.util.UUID;
 @Repository
 public class RegistrationTicketR2dbcRepository implements RegistrationTicketRepository {
 
+    private static final String USER_ID = "userId";
+
     private static final String INSERT_SQL = """
             INSERT INTO registration_ticket (id, user_id, preregistration_id, token_hash, expires_at, created_at)
             VALUES (:id, :userId, :preregistrationId, :tokenHash, :expiresAt, :createdAt)
@@ -27,6 +29,11 @@ public class RegistrationTicketR2dbcRepository implements RegistrationTicketRepo
     private static final String CONSUME_SQL = """
             UPDATE registration_ticket SET consumed_at = now()
              WHERE id = :id AND consumed_at IS NULL AND expires_at > now()
+            """;
+
+    private static final String REVOKE_BY_USER_SQL = """
+            UPDATE registration_ticket SET consumed_at = now()
+             WHERE user_id = :userId AND consumed_at IS NULL AND expires_at > now()
             """;
 
     private static final String DELETE_SQL = "DELETE FROM registration_ticket WHERE created_at < :cutoff";
@@ -44,7 +51,7 @@ public class RegistrationTicketR2dbcRepository implements RegistrationTicketRepo
                 .bind("tokenHash", ticket.tokenHash())
                 .bind("expiresAt", ticket.expiresAt())
                 .bind("createdAt", ticket.createdAt());
-        spec = ticket.userId() == null ? spec.bindNull("userId", UUID.class) : spec.bind("userId", ticket.userId());
+        spec = ticket.userId() == null ? spec.bindNull(USER_ID, UUID.class) : spec.bind(USER_ID, ticket.userId());
         spec = ticket.preregistrationId() == null
                 ? spec.bindNull("preregistrationId", UUID.class)
                 : spec.bind("preregistrationId", ticket.preregistrationId());
@@ -62,6 +69,11 @@ public class RegistrationTicketR2dbcRepository implements RegistrationTicketRepo
     @Override
     public Mono<Boolean> consume(UUID id) {
         return databaseClient.sql(CONSUME_SQL).bind("id", id).fetch().rowsUpdated().map(rows -> rows > 0);
+    }
+
+    @Override
+    public Mono<Long> revokeUsableByUserId(UUID userId) {
+        return databaseClient.sql(REVOKE_BY_USER_SQL).bind(USER_ID, userId).fetch().rowsUpdated();
     }
 
     @Override

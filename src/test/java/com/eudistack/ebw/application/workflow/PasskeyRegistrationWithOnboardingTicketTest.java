@@ -79,6 +79,10 @@ class PasskeyRegistrationWithOnboardingTicketTest {
     @Mock private OnboardingDisavowalRepository disavowalRepository;
 
     @Mock private EmailLocales emailLocales;
+    @Mock private AddedPasskeyNotice addedPasskeyNotice;
+    @Mock private ExistingAccountRegistrationPolicy existingAccountPolicy;
+    @Mock private PersonBinding personBinding;
+    @Mock private AccountEmailNotices accountEmailNotices;
     private PasskeyRegistrationWorkflow workflow;
     private byte[] handle;
     private OnboardingPreregistration preregistration;
@@ -89,15 +93,21 @@ class PasskeyRegistrationWithOnboardingTicketTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(userRepository.recordFirstPasskey(any(), any())).thenReturn(Mono.empty());
+        lenient().when(userRepository.lockPersonRef(any())).thenReturn(Mono.empty());
         lenient().when(emailLocales.rememberRequestLanguage(any())).thenReturn(Mono.empty());
+        lenient().when(existingAccountPolicy.isEffective()).thenReturn(Mono.just(false));
+        lenient().when(addedPasskeyNotice.linkability()).thenReturn(Mono.just(java.util.Optional.of(false)));
+        lenient().when(personBinding.bind(any(), any())).thenReturn(Mono.just(PersonBinding.Result.NOTHING));
         var steps = new PasskeyRegistrationSteps(passkeyRepository, ceremonyRepository, settingsService, custodyPolicy,
                 webAuthnVerifier, auditService);
         var onboardingRegistration = new RegisterOnboardingPasskeyWorkflow(ticketService, userRepository,
                 passkeyRepository, sessionOpener, auditService, transactionRunner, preregistrationRepository,
-                disavowalRepository, steps, emailLocales);
+                disavowalRepository, steps, emailLocales, existingAccountPolicy, addedPasskeyNotice,
+                personBinding, accountEmailNotices);
         workflow = new PasskeyRegistrationWorkflow(ticketService, userRepository, passkeyRepository, ceremonyRepository,
                 randomGenerator, sessionOpener, authTokenService, emailLocales, auditService, transactionRunner, steps,
-                onboardingRegistration);
+                onboardingRegistration, addedPasskeyNotice);
         handle = new byte[WalletUser.USER_HANDLE_LENGTH];
         Arrays.fill(handle, (byte) 7);
         preregistration = withHandle(OnboardingPreregistration.create("h", EMAIL, null, "portal-machine.example.org",
@@ -155,6 +165,27 @@ class PasskeyRegistrationWithOnboardingTicketTest {
         assertThat(stored.getValue().registrationTicketId()).isEqualTo(ticket.id());
     }
 
+    @Test
+    void startRegistration_accountWithKeys_usesANeutralUserNameAndStillExcludesItsKeys() {
+        // Arrange: the ticket may come from someone who is not the holder, so it never shows the notices email
+        var account = WalletUser.create("owner@example.com", new byte[WalletUser.USER_HANDLE_LENGTH]);
+        ticket = RegistrationTicket.issueForPreregistration(account.getId(), preregistration.id(), "rt-hash",
+                RegistrationTicket.TTL);
+        when(ticketService.resolve("raw")).thenReturn(Mono.just(ticket));
+        when(userRepository.findById(account.getId())).thenReturn(Mono.just(account));
+        var existing = com.eudistack.ebw.support.TestPasskeys.create(account.getId(), "cred-old", "Old", null);
+        when(passkeyRepository.findByUserId(account.getId())).thenReturn(Flux.just(existing));
+
+        // Act + Assert
+        StepVerifier.create(workflow.startRegistration("raw"))
+                .assertNext(options -> {
+                    assertThat(options.userName()).isEqualTo(PasskeyRegistrationWorkflow.NEUTRAL_USER_NAME)
+                            .doesNotContain("owner");
+                    assertThat(options.excludeCredentials()).hasSize(1);
+                })
+                .verifyComplete();
+    }
+
     // ------------------------------------------------------------------ registration
 
     @Test
@@ -198,7 +229,6 @@ class PasskeyRegistrationWithOnboardingTicketTest {
         assertThat(row.getValue().passkeyId()).isNotNull();
         assertThat(row.getValue().accountCreated()).isTrue();
         // EUD-15 FR-08: the new-account email goes when the first device is registered, not here
-        verify(authTokenService, never()).markPasskeyNoticePending(any());
         verify(sessionOpener).markFirstPasskey(session.sessionId());
     }
 
@@ -214,6 +244,9 @@ class PasskeyRegistrationWithOnboardingTicketTest {
         when(ticketService.consume(ticket)).thenReturn(Mono.empty());
         when(userRepository.lockById(account.getId())).thenReturn(Mono.just(account));
         when(passkeyRepository.countByUserId(account.getId())).thenReturn(Mono.just(0L));
+        lenient().when(userRepository.hasPasskeyHistory(account.getId())).thenReturn(Mono.just(false));
+        lenient().when(userRepository.recordFirstPasskey(any(), any())).thenReturn(Mono.empty());
+        lenient().when(userRepository.lockPersonRef(any())).thenReturn(Mono.empty());
 
         // Act + Assert
         StepVerifier.create(workflow.register(command(ceremony.id(), null))).expectNext(session).verifyComplete();
@@ -238,6 +271,7 @@ class PasskeyRegistrationWithOnboardingTicketTest {
         when(ticketService.consume(ticket)).thenReturn(Mono.empty());
         when(userRepository.lockById(account.getId())).thenReturn(Mono.just(account));
         when(passkeyRepository.countByUserId(account.getId())).thenReturn(Mono.just(1L));
+        lenient().when(userRepository.hasPasskeyHistory(account.getId())).thenReturn(Mono.just(true));
 
         // Act + Assert
         StepVerifier.create(workflow.register(command(ceremony.id(), null)))

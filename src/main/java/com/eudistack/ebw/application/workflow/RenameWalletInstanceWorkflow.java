@@ -14,17 +14,21 @@ import java.util.UUID;
 /**
  * Renames an active Wallet Instance of the account (EUD-15 FR-12): the name is trimmed and cannot be empty nor
  * longer than 50 characters. Another account's instance, or a revoked one, is not found. The trace carries the
- * instance, never the name nor the email.
+ * instance, never the name nor the email. A locked passkey renames only the instances it registered
+ * ({@link PasskeyLock#registeredBySession}).
  */
 @Service
 public class RenameWalletInstanceWorkflow {
 
     private final WalletInstanceRepository instanceRepository;
     private final AuditService auditService;
+    private final PasskeyLock passkeyLock;
 
-    public RenameWalletInstanceWorkflow(WalletInstanceRepository instanceRepository, AuditService auditService) {
+    public RenameWalletInstanceWorkflow(WalletInstanceRepository instanceRepository, AuditService auditService,
+                                        PasskeyLock passkeyLock) {
         this.instanceRepository = instanceRepository;
         this.auditService = auditService;
+        this.passkeyLock = passkeyLock;
     }
 
     public Mono<WalletInstance> rename(WalletSession session, UUID instanceId, String displayName) {
@@ -32,7 +36,13 @@ public class RenameWalletInstanceWorkflow {
         if (name == null) {
             return Mono.error(new InvalidWalletInstanceException("displayName"));
         }
-        return instanceRepository.renameIfActive(instanceId, session.userId(), name)
+        return instanceRepository.findByIdAndUserId(instanceId, session.userId())
+                .filter(WalletInstance::isActive)
+                .switchIfEmpty(Mono.error(new WalletInstanceNotFoundException()))
+                .flatMap(instance -> PasskeyLock.registeredBySession(session, instance)
+                        ? Mono.<Void>empty()
+                        : passkeyLock.requireFullPermissions(session))
+                .then(Mono.defer(() -> instanceRepository.renameIfActive(instanceId, session.userId(), name)))
                 .switchIfEmpty(Mono.error(new WalletInstanceNotFoundException()))
                 .flatMap(renamed -> auditService.record(WalletInstanceAuditEvents.ENTITY_WALLET_INSTANCE, renamed.id(),
                                 WalletInstanceAuditEvents.WALLET_INSTANCE_RENAMED, session.userId(), Map.of())

@@ -41,8 +41,10 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -71,6 +73,10 @@ class PasskeyRegistrationWorkflowTest {
     @Mock private OnboardingDisavowalRepository disavowalRepository;
 
     @Mock private EmailLocales emailLocales;
+    @Mock private AddedPasskeyNotice addedPasskeyNotice;
+    @Mock private ExistingAccountRegistrationPolicy existingAccountPolicy;
+    @Mock private PersonBinding personBinding;
+    @Mock private AccountEmailNotices accountEmailNotices;
     private PasskeyRegistrationWorkflow workflow;
     private WalletUser user;
     private RegistrationTicket ticket;
@@ -81,14 +87,18 @@ class PasskeyRegistrationWorkflowTest {
     @BeforeEach
     void setUp() {
         lenient().when(emailLocales.rememberRequestLanguage(any())).thenReturn(Mono.empty());
+        lenient().when(existingAccountPolicy.isEffective()).thenReturn(Mono.just(false));
+        lenient().when(addedPasskeyNotice.linkability()).thenReturn(Mono.just(java.util.Optional.of(false)));
+        lenient().when(personBinding.bind(any(), any())).thenReturn(Mono.just(PersonBinding.Result.NOTHING));
         var steps = new PasskeyRegistrationSteps(passkeyRepository, ceremonyRepository, settingsService, custodyPolicy,
                 webAuthnVerifier, auditService);
         var onboardingRegistration = new RegisterOnboardingPasskeyWorkflow(ticketService, userRepository,
                 passkeyRepository, sessionOpener, auditService, transactionRunner, preregistrationRepository,
-                disavowalRepository, steps, emailLocales);
+                disavowalRepository, steps, emailLocales, existingAccountPolicy, addedPasskeyNotice,
+                personBinding, accountEmailNotices);
         workflow = new PasskeyRegistrationWorkflow(ticketService, userRepository, passkeyRepository, ceremonyRepository,
                 randomGenerator, sessionOpener, authTokenService, emailLocales, auditService, transactionRunner, steps,
-                onboardingRegistration);
+                onboardingRegistration, addedPasskeyNotice);
         user = TestPasskeys.user("holder@example.com");
         ticket = RegistrationTicket.issue(user.getId(), "hash");
         ceremony = WebAuthnCeremony.startRegistration(new byte[32], user.getId(), ticket.id());
@@ -102,6 +112,10 @@ class PasskeyRegistrationWorkflowTest {
         lenient().when(custodyPolicy.isPasskeyCustody()).thenReturn(Mono.just(false));
         lenient().when(auditService.record(any(), any(), any(), any(), any())).thenReturn(Mono.empty());
         lenient().when(transactionRunner.inTransaction(any())).thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(userRepository.lockById(user.getId())).thenReturn(Mono.just(user));
+        lenient().when(addedPasskeyNotice.linkability()).thenReturn(Mono.just(java.util.Optional.of(true)));
+        lenient().when(addedPasskeyNotice.recordDisavowal(any())).thenReturn(Mono.empty());
+        lenient().when(addedPasskeyNotice.send(any(), any(), anyBoolean())).thenReturn(Mono.empty());
     }
 
     private RegisterPasskeyCommand command(Boolean prfSupported) {
@@ -112,7 +126,8 @@ class PasskeyRegistrationWorkflowTest {
         when(webAuthnVerifier.verifyRegistration("{json}", ceremony.challenge(), RP)).thenReturn(verified);
         when(passkeyRepository.findByCredentialId("cred-1")).thenReturn(Mono.empty());
         when(ticketService.consume(ticket)).thenReturn(Mono.empty());
-        when(passkeyRepository.countByUserId(user.getId())).thenReturn(Mono.just(previousPasskeys));
+        when(userRepository.hasPasskeyHistory(user.getId())).thenReturn(Mono.just(previousPasskeys > 0));
+        lenient().when(userRepository.recordFirstPasskey(any(), any())).thenReturn(Mono.empty());
         lenient().when(passkeyRepository.insert(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
         lenient().when(sessionOpener.open(eq(user), any(), eq(null), eq("registration"))).thenReturn(Mono.just(session));
         lenient().when(authTokenService.markFirstPasskey(session.sessionId())).thenReturn(Mono.empty());
@@ -126,9 +141,24 @@ class PasskeyRegistrationWorkflowTest {
         // Act + Assert
         StepVerifier.create(workflow.register(command(null))).expectNext(session).verifyComplete();
         verify(transactionRunner).inTransaction(any());
-        verify(authTokenService, never()).markPasskeyNoticePending(any());
         // EUD-15 FR-08: the first passkey of the account makes it a new account for its first device
         verify(authTokenService).markFirstPasskey(session.sessionId());
+    }
+
+    @Test
+    void register_firstPasskey_isNotLockedAndSendsNoAddedPasskeyNotice() {
+        // Arrange
+        verifiesAndStores(0);
+
+        // Act
+        StepVerifier.create(workflow.register(command(null))).expectNext(session).verifyComplete();
+
+        // Assert
+        var stored = org.mockito.ArgumentCaptor.forClass(UserPasskey.class);
+        verify(passkeyRepository).insert(stored.capture());
+        assertThat(stored.getValue().getLockedUntil()).isNull();
+        verify(addedPasskeyNotice, never()).recordDisavowal(any());
+        verify(addedPasskeyNotice, never()).send(any(), any(), anyBoolean());
     }
 
     @Test
@@ -148,27 +178,78 @@ class PasskeyRegistrationWorkflowTest {
     }
 
     @Test
-    void register_secondPasskey_marksTheSessionInsteadOfEmailing() {
-        // Arrange: EUD-8 AD-11, the email goes when the session binds or registers a device
+    void register_secondPasskey_isLockedForSevenDays() {
+        // Arrange
         verifiesAndStores(1);
-        when(authTokenService.markPasskeyNoticePending(session.sessionId())).thenReturn(Mono.empty());
+        var before = Instant.now();
 
-        // Act + Assert
+        // Act
         StepVerifier.create(workflow.register(command(null))).expectNext(session).verifyComplete();
-        verify(authTokenService).markPasskeyNoticePending(session.sessionId());
+
+        // Assert
+        var stored = org.mockito.ArgumentCaptor.forClass(UserPasskey.class);
+        verify(passkeyRepository).insert(stored.capture());
+        assertThat(stored.getValue().getLockedUntil())
+                .isBetween(before.plus(UserPasskey.LOCK_DURATION), Instant.now().plus(UserPasskey.LOCK_DURATION));
+        assertThat(UserPasskey.LOCK_DURATION).hasDays(7);
         verify(authTokenService, never()).markFirstPasskey(any());
-        verify(auditService, never()).record(any(), any(), eq(AuthAuditEvents.NEW_PASSKEY_NOTICE_SENT), any(), any());
     }
 
     @Test
-    void register_secondPasskeyMarkFails_failsTheWholeRegistration() {
-        // Arrange: the mark is in the registration transaction
+    void register_secondPasskey_recordsTheDisavowalInTheTransactionAndEmailsRightAfterTheCommit() {
+        // Arrange
         verifiesAndStores(1);
-        when(authTokenService.markPasskeyNoticePending(session.sessionId()))
-                .thenReturn(Mono.error(new IllegalStateException("db down")));
+
+        // Act
+        StepVerifier.create(workflow.register(command(null))).expectNext(session).verifyComplete();
+
+        // Assert: the session is not marked as owing a notice (no such mark exists any more), the email goes now
+        var stored = org.mockito.ArgumentCaptor.forClass(UserPasskey.class);
+        verify(passkeyRepository).insert(stored.capture());
+        var order = inOrder(addedPasskeyNotice, emailLocales);
+        order.verify(addedPasskeyNotice).recordDisavowal(stored.getValue());
+        order.verify(emailLocales).rememberRequestLanguage(user.getId());
+        order.verify(addedPasskeyNotice).send(user, stored.getValue(), true);
+    }
+
+    @Test
+    void register_secondPasskeyOfATenantWithoutWalletUrl_recordsNoDisavowalAndSendsTheEmailWithoutLink() {
+        // Arrange
+        verifiesAndStores(1);
+        when(addedPasskeyNotice.linkability()).thenReturn(Mono.just(java.util.Optional.of(false)));
+
+        // Act
+        StepVerifier.create(workflow.register(command(null))).expectNext(session).verifyComplete();
+
+        // Assert
+        verify(addedPasskeyNotice, never()).recordDisavowal(any());
+        verify(addedPasskeyNotice).send(eq(user), any(), eq(false));
+    }
+
+    @Test
+    void register_secondPasskeyDisavowalNotStored_failsTheWholeRegistration() {
+        // Arrange: the row is in the registration transaction
+        verifiesAndStores(1);
+        when(addedPasskeyNotice.recordDisavowal(any())).thenReturn(Mono.error(new IllegalStateException("db down")));
 
         // Act + Assert
         StepVerifier.create(workflow.register(command(null))).expectError(IllegalStateException.class).verify();
+        verify(addedPasskeyNotice, never()).send(any(), any(), anyBoolean());
+    }
+
+    @Test
+    void register_anyPasskey_locksTheAccountBeforeReadingItsPasskeyHistory() {
+        // Arrange: two registrations at once must not both count as the first
+        verifiesAndStores(0);
+
+        // Act
+        StepVerifier.create(workflow.register(command(null))).expectNext(session).verifyComplete();
+
+        // Assert
+        var order = inOrder(userRepository, passkeyRepository);
+        order.verify(userRepository).lockById(user.getId());
+        order.verify(userRepository).hasPasskeyHistory(user.getId());
+        order.verify(passkeyRepository).insert(any());
     }
 
     @Test

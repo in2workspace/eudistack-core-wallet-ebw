@@ -2,9 +2,12 @@ package com.eudistack.ebw.application.workflow;
 
 import com.eudistack.ebw.domain.model.AccountCreatedNotice;
 import com.eudistack.ebw.domain.model.OnboardingDisavowal;
+import com.eudistack.ebw.domain.model.UserPasskey;
+import com.eudistack.ebw.support.TestPasskeys;
 import com.eudistack.ebw.domain.model.exception.TenantConfigMissingException;
 import com.eudistack.ebw.domain.model.WalletUser;
 import com.eudistack.ebw.domain.repository.OnboardingDisavowalRepository;
+import com.eudistack.ebw.domain.repository.UserPasskeyRepository;
 import com.eudistack.ebw.domain.repository.WalletUserRepository;
 import com.eudistack.ebw.domain.service.AuditService;
 import com.eudistack.ebw.domain.service.OnboardingSettingsService;
@@ -44,12 +47,14 @@ class NotifyOnboardingAccountCreatedWorkflowTest {
 
     @Mock private OnboardingDisavowalRepository disavowalRepository;
     @Mock private WalletUserRepository userRepository;
+    @Mock private UserPasskeyRepository passkeyRepository;
     @Mock private OnboardingSettingsService onboardingSettings;
     @Mock private EmailSender emailSender;
     @Mock private HashProvider hashProvider;
     @Mock private SecureRandomGenerator randomGenerator;
     @Mock private AuditService auditService;
     @Mock private EmailLocales emailLocales;
+    @Mock private com.eudistack.ebw.domain.repository.AccountEmailRepository accountEmailRepository;
 
     private NotifyOnboardingAccountCreatedWorkflow workflow;
     private WalletUser account;
@@ -59,8 +64,10 @@ class NotifyOnboardingAccountCreatedWorkflowTest {
 
     @BeforeEach
     void setUp() {
-        workflow = new NotifyOnboardingAccountCreatedWorkflow(disavowalRepository, userRepository, onboardingSettings,
-                emailSender, hashProvider, randomGenerator, auditService, emailLocales);
+        workflow = new NotifyOnboardingAccountCreatedWorkflow(disavowalRepository, userRepository, passkeyRepository,
+                onboardingSettings, emailSender, hashProvider, randomGenerator, auditService, emailLocales,
+                accountEmailRepository);
+        lenient().when(accountEmailRepository.findByUserId(any())).thenReturn(reactor.core.publisher.Flux.empty());
         lenient().when(emailLocales.ofHolder(any())).thenReturn(Mono.just(java.util.Locale.of("ca")));
         account = WalletUser.create("ana@cgcom.es", new byte[WalletUser.USER_HANDLE_LENGTH]);
         passkeyId = UUID.randomUUID();
@@ -74,6 +81,8 @@ class NotifyOnboardingAccountCreatedWorkflowTest {
         lenient().when(hashProvider.sha256(expectedToken)).thenReturn("hash");
         lenient().when(disavowalRepository.assignToken(eq(passkeyId), eq("hash"), any())).thenReturn(Mono.just(withToken));
         lenient().when(userRepository.findById(account.getId())).thenReturn(Mono.just(account));
+        lenient().when(passkeyRepository.findByIdAndUserId(passkeyId, account.getId()))
+                .thenReturn(Mono.just(TestPasskeys.create(account.getId(), "cred", "Passkey", null)));
         lenient().when(onboardingSettings.walletUrl()).thenReturn(Mono.just(WALLET_URL));
         lenient().when(emailSender.sendAccountCreatedNotice(anyString(), any(), any())).thenReturn(Mono.empty());
         lenient().when(auditService.record(anyString(), any(), anyString(), any(), any())).thenReturn(Mono.empty());
@@ -109,6 +118,24 @@ class NotifyOnboardingAccountCreatedWorkflowTest {
     }
 
     @Test
+    void notify_accountWithSeveralEmails_emailsTheSameLinkToEachAddressEvenIfOneFails() {
+        // Arrange
+        when(accountEmailRepository.findByUserId(account.getId())).thenReturn(reactor.core.publisher.Flux.just(
+                com.eudistack.ebw.domain.model.AccountEmail.create(account.getId(), "ana@cgcom.es"),
+                com.eudistack.ebw.domain.model.AccountEmail.create(account.getId(), "ANA2@cgcom.es")));
+        when(emailSender.sendAccountCreatedNotice(eq("ana@cgcom.es"), any(), any()))
+                .thenReturn(Mono.error(new IllegalStateException("smtp down")));
+
+        // Act
+        StepVerifier.create(workflow.notify(passkeyId, "iPhone · Safari")).expectNext(true).verifyComplete();
+
+        // Assert
+        var notice = ArgumentCaptor.forClass(AccountCreatedNotice.class);
+        verify(emailSender).sendAccountCreatedNotice(eq("ANA2@cgcom.es"), notice.capture(), any());
+        assertThat(notice.getValue().disavowalUrl()).endsWith("/not-me#" + expectedToken);
+    }
+
+    @Test
     void notify_rowOfAnAccountThatAlreadyExisted_emailsTheNoticeMarkedAsNotCreated() {
         // Arrange: EC-01, P17
         var recognized = OnboardingDisavowal.pending(account.getId(), passkeyId, "portal-machine.cgcom.es",
@@ -123,6 +150,34 @@ class NotifyOnboardingAccountCreatedWorkflowTest {
         var notice = ArgumentCaptor.forClass(AccountCreatedNotice.class);
         verify(emailSender).sendAccountCreatedNotice(eq("ana@cgcom.es"), notice.capture(), any());
         assertThat(notice.getValue().accountCreated()).isFalse();
+    }
+
+    @Test
+    void notify_lockedPasskey_tellsTheEmailTheDaysOfTheLockAndHasNoDevice() {
+        // Arrange: a passkey added to an account that already had one (7-day lock), sent right after the commit
+        when(passkeyRepository.findByIdAndUserId(passkeyId, account.getId())).thenReturn(Mono.just(
+                TestPasskeys.createLockedUntil(account.getId(), "cred", "Passkey", null,
+                        Instant.now().plus(UserPasskey.LOCK_DURATION))));
+
+        // Act
+        StepVerifier.create(workflow.notify(passkeyId, null)).expectNext(true).verifyComplete();
+
+        // Assert
+        var notice = ArgumentCaptor.forClass(AccountCreatedNotice.class);
+        verify(emailSender).sendAccountCreatedNotice(eq("ana@cgcom.es"), notice.capture(), any());
+        assertThat(notice.getValue().lockDays()).isEqualTo(7);
+        assertThat(notice.getValue().deviceName()).isNull();
+    }
+
+    @Test
+    void notify_unlockedPasskey_hasNoLockDays() {
+        // Act
+        StepVerifier.create(workflow.notify(passkeyId, "iPhone · Safari")).expectNext(true).verifyComplete();
+
+        // Assert
+        var notice = ArgumentCaptor.forClass(AccountCreatedNotice.class);
+        verify(emailSender).sendAccountCreatedNotice(eq("ana@cgcom.es"), notice.capture(), any());
+        assertThat(notice.getValue().lockDays()).isZero();
     }
 
     @Test

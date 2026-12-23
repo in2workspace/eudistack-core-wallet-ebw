@@ -18,6 +18,7 @@
                         <p th:if="${passkeyAdded}" style="margin: 0 0 16px 0; font-size: 14px; font-weight: 400;" th:text="#{email.new-device.passkey}">Para entrar, se creó también una llave de acceso nueva.</p>
                         <p style="margin: 0; font-size: 14px; font-weight: 400;" th:text="#{email.new-device.hint}">Si has sido tú, no tienes que hacer nada. Si no, revócalo.</p>
                         <th:block th:if="${devicesUrl != null}"><th:block th:replace="~{fragments/devices-button :: button(${devicesUrl})}"></th:block></th:block>
+                        <th:block th:if="${disavowalUrl != null}"><th:block th:replace="~{fragments/not-me-link :: link(${disavowalUrl}, ${linkExpiresAt})}"></th:block></th:block>
                     </td>
                 </tr>
 

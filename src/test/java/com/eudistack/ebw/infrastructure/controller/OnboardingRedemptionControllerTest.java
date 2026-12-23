@@ -2,6 +2,7 @@ package com.eudistack.ebw.infrastructure.controller;
 
 import com.eudistack.ebw.application.workflow.DisavowOnboardingWorkflow;
 import com.eudistack.ebw.application.workflow.RedeemOnboardingTicketWorkflow;
+import com.eudistack.ebw.domain.model.DisavowedChange;
 import com.eudistack.ebw.domain.model.OnboardingTicketRedemption;
 import com.eudistack.ebw.domain.model.exception.InvalidDisavowalTokenException;
 import com.eudistack.ebw.domain.model.exception.InvalidTicketException;
@@ -10,6 +11,8 @@ import com.eudistack.ebw.infrastructure.security.JwtAuthenticationToken;
 import com.eudistack.ebw.infrastructure.controller.support.RefreshCookies;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -146,14 +149,16 @@ class OnboardingRedemptionControllerTest {
                 .bodyValue(Map.of("token", token)).exchange();
     }
 
-    @Test
-    void disavow_validToken_answers204() {
-        // Arrange: AC-10
+    @ParameterizedTest
+    @EnumSource(DisavowedChange.class)
+    void disavow_validToken_answers200WithWhatWasUndone(DisavowedChange kind) {
+        // Arrange: C5
         var token = "k".repeat(43);
-        when(disavowWorkflow.disavow(token)).thenReturn(Mono.empty());
+        when(disavowWorkflow.disavow(token)).thenReturn(Mono.just(kind));
 
         // Act + Assert
-        disavow(client(null), token).expectStatus().isNoContent().expectBody().isEmpty();
+        disavow(client(null), token).expectStatus().isOk().expectBody()
+                .jsonPath("$.undone").isEqualTo(kind.name());
     }
 
     @Test

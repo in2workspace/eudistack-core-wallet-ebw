@@ -16,5 +16,8 @@ public interface RegistrationTicketRepository {
     /** Atomically consumes a usable ticket. Emits {@code true} only for the caller that consumed it. */
     Mono<Boolean> consume(UUID id);
 
+    /** Uses up every ticket of the account that is still usable. Emits how many. */
+    Mono<Long> revokeUsableByUserId(UUID userId);
+
     Mono<Long> deleteCreatedBefore(Instant cutoff);
 }

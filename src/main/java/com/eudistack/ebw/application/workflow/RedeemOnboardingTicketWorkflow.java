@@ -17,7 +17,9 @@ import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -36,6 +38,18 @@ import java.util.UUID;
  * The registration ticket lasts {@code ebw.onboarding.registration_ttl} from the redemption and the
  * pre-registration is kept until then (decision P8, provisional).
  * The offer comes back in every case. The trace never carries the email nor the ticket.
+ *
+ * <p>A ticket with a person reference chooses the account in this order: (a) the account with that person
+ * reference, unless the email of the ticket is in another account that has no person (then that one: two old
+ * accounts of one person are never merged); (b) otherwise the account of the email, and if it has another person
+ * reference by now the ticket is rejected as invalid; (c) otherwise a new account. The redemption never links
+ * nor changes the account: anyone could hold the address. The binding is made when the registration ticket is used
+ * ({@link PersonBinding}).
+ *
+ * <p>An account that has passkeys gets no registration ticket, unless the tenant turned on
+ * {@code ebw.onboarding.existing_account_registration} with passkey custody ({@link ExistingAccountRegistrationPolicy}):
+ * then it gets {@code hasPasskeys: true} AND a registration ticket bound to the pre-registration and the account, and
+ * the pre-registration stays until it expires, as for a registration.
  */
 @Service
 public class RedeemOnboardingTicketWorkflow {
@@ -44,7 +58,9 @@ public class RedeemOnboardingTicketWorkflow {
     static final String OUTCOME_REGISTRATION = "registration";
     static final String OUTCOME_HAS_PASSKEYS = "has_passkeys";
     static final String OUTCOME_SESSION_OF_ACCOUNT = "session_of_account";
+    static final String OUTCOME_HAS_PASSKEYS_REGISTRATION = "has_passkeys_registration";
     static final String REASON_AMBIGUOUS_ACCOUNT = "ambiguous_account";
+    static final String REASON_PERSON_MISMATCH = "person_mismatch";
 
     private final OnboardingPreregistrationRepository preregistrationRepository;
     private final WalletUserRepository userRepository;
@@ -54,6 +70,7 @@ public class RedeemOnboardingTicketWorkflow {
     private final HashProvider hashProvider;
     private final SecureRandomGenerator randomGenerator;
     private final AuditService auditService;
+    private final ExistingAccountRegistrationPolicy existingAccountPolicy;
 
     @SuppressWarnings("java:S107")
     public RedeemOnboardingTicketWorkflow(OnboardingPreregistrationRepository preregistrationRepository,
@@ -61,7 +78,8 @@ public class RedeemOnboardingTicketWorkflow {
                                           UserPasskeyRepository passkeyRepository,
                                           RegistrationTicketService ticketService,
                                           OnboardingSettingsService onboardingSettings, HashProvider hashProvider,
-                                          SecureRandomGenerator randomGenerator, AuditService auditService) {
+                                          SecureRandomGenerator randomGenerator, AuditService auditService,
+                                          ExistingAccountRegistrationPolicy existingAccountPolicy) {
         this.preregistrationRepository = preregistrationRepository;
         this.userRepository = userRepository;
         this.passkeyRepository = passkeyRepository;
@@ -70,6 +88,7 @@ public class RedeemOnboardingTicketWorkflow {
         this.hashProvider = hashProvider;
         this.randomGenerator = randomGenerator;
         this.auditService = auditService;
+        this.existingAccountPolicy = existingAccountPolicy;
     }
 
     /**
@@ -81,11 +100,52 @@ public class RedeemOnboardingTicketWorkflow {
                 .switchIfEmpty(Mono.defer(this::reject))
                 .flatMap(preregistration -> userRepository.findAllByEmailIgnoreCase(preregistration.email())
                         .collectList()
-                        .flatMap(accounts -> switch (accounts.size()) {
-                            case 0 -> withoutAccount(preregistration);
-                            case 1 -> forAccount(preregistration, accounts.getFirst(), sessionUserId);
-                            default -> rejectAmbiguous(preregistration);
-                        }));
+                        .flatMap(accounts -> preregistration.personRef() == null
+                                ? byEmail(preregistration, accounts, sessionUserId)
+                                : byPerson(preregistration, accounts, sessionUserId)));
+    }
+
+    /** Without a person reference: the account of the email, as before. */
+    private Mono<OnboardingTicketRedemption> byEmail(OnboardingPreregistration preregistration,
+                                                     List<WalletUser> accounts, UUID sessionUserId) {
+        return switch (accounts.size()) {
+            case 0 -> withoutAccount(preregistration);
+            case 1 -> forAccount(preregistration, accounts.getFirst(), sessionUserId);
+            default -> reject(preregistration, REASON_AMBIGUOUS_ACCOUNT);
+        };
+    }
+
+    /** With a person reference: rules (a), (b) and (c) of the class comment. */
+    private Mono<OnboardingTicketRedemption> byPerson(OnboardingPreregistration preregistration,
+                                                      List<WalletUser> accounts, UUID sessionUserId) {
+        return userRepository.findByPersonRef(preregistration.personRef())
+                .map(Optional::of)
+                .defaultIfEmpty(Optional.empty())
+                .flatMap(owner -> owner.isPresent()
+                        ? ofOwner(preregistration, owner.get(), accounts, sessionUserId)
+                        : ofEmail(preregistration, accounts, sessionUserId));
+    }
+
+    /** (a) The account of the person, unless the email is in another account that has no person. */
+    private Mono<OnboardingTicketRedemption> ofOwner(OnboardingPreregistration preregistration, WalletUser owner,
+                                                     List<WalletUser> accounts, UUID sessionUserId) {
+        var withoutPerson = accounts.stream()
+                .filter(account -> !account.getId().equals(owner.getId()) && account.getPersonRef() == null)
+                .toList();
+        return switch (withoutPerson.size()) {
+            case 0 -> forAccount(preregistration, owner, sessionUserId);
+            case 1 -> forAccount(preregistration, withoutPerson.getFirst(), sessionUserId);
+            default -> reject(preregistration, REASON_AMBIGUOUS_ACCOUNT);
+        };
+    }
+
+    /** (b) and (c): nobody has the person reference, so any person reference of the account of the email is another. */
+    private Mono<OnboardingTicketRedemption> ofEmail(OnboardingPreregistration preregistration,
+                                                     List<WalletUser> accounts, UUID sessionUserId) {
+        if (accounts.size() == 1 && accounts.getFirst().getPersonRef() != null) {
+            return reject(preregistration, REASON_PERSON_MISMATCH);
+        }
+        return byEmail(preregistration, accounts, sessionUserId);
     }
 
     private Mono<OnboardingTicketRedemption> forAccount(OnboardingPreregistration preregistration, WalletUser user,
@@ -98,25 +158,36 @@ public class RedeemOnboardingTicketWorkflow {
         return passkeyRepository.countByUserId(user.getId())
                 .defaultIfEmpty(0L)
                 .flatMap(count -> count > 0
-                        ? close(preregistration, user.getId(), OUTCOME_HAS_PASSKEYS)
+                        ? withPasskeys(preregistration, user)
+                        : registration(preregistration, user.getId(), false));
+    }
+
+    /** FR-28: no registration ticket, unless the tenant lets the holder sign in or add a key (C4). */
+    private Mono<OnboardingTicketRedemption> withPasskeys(OnboardingPreregistration preregistration,
+                                                          WalletUser user) {
+        return existingAccountPolicy.isEffective()
+                .flatMap(effective -> Boolean.TRUE.equals(effective)
+                        ? registration(preregistration, user.getId(), true)
+                        : close(preregistration, user.getId(), OUTCOME_HAS_PASSKEYS)
                                 .thenReturn(new OnboardingTicketRedemption(true, false, null, null,
-                                        preregistration.credentialOffer()))
-                        : registration(preregistration, user.getId()));
+                                        preregistration.credentialOffer())));
     }
 
     private Mono<OnboardingTicketRedemption> withoutAccount(OnboardingPreregistration preregistration) {
         return preregistrationRepository.assignUserHandle(preregistration.id(),
                         randomGenerator.generateBytes(WalletUser.USER_HANDLE_LENGTH))
-                .then(registration(preregistration, null));
+                .then(registration(preregistration, null, false));
     }
 
-    private Mono<OnboardingTicketRedemption> registration(OnboardingPreregistration preregistration, UUID userId) {
+    private Mono<OnboardingTicketRedemption> registration(OnboardingPreregistration preregistration, UUID userId,
+                                                          boolean hasPasskeys) {
         return onboardingSettings.current()
                 .flatMap(settings -> ticketService.issueForPreregistration(userId, preregistration.id(),
                         settings.registrationTtl()))
                 .flatMap(ticket -> preregistrationRepository.keepUntil(preregistration.id(), ticket.expiresAt())
-                        .then(redeemed(preregistration, userId, OUTCOME_REGISTRATION))
-                        .thenReturn(new OnboardingTicketRedemption(false, false, ticket.raw(),
+                        .then(redeemed(preregistration, userId,
+                                hasPasskeys ? OUTCOME_HAS_PASSKEYS_REGISTRATION : OUTCOME_REGISTRATION))
+                        .thenReturn(new OnboardingTicketRedemption(hasPasskeys, false, ticket.raw(),
                                 secondsUntil(ticket.expiresAt()), preregistration.credentialOffer())));
     }
 
@@ -133,15 +204,15 @@ public class RedeemOnboardingTicketWorkflow {
     }
 
     /**
-     * Two accounts whose email differs only in case (decision P16): the account cannot be told, so it
-     * counts as an existing one and the ticket gives no registration. The trace has the reason and, like
-     * the other traces of the pre-registration, the system that asked for it (security audit F4-n).
+     * The account cannot be told (two accounts whose email differs only in case, decision P16) or the account of the
+     * email belongs to another person: the ticket gives no registration. The trace has the reason and, like the other
+     * traces of the pre-registration, the system that asked for it (security audit F4-n), never the person.
      */
-    private Mono<OnboardingTicketRedemption> rejectAmbiguous(OnboardingPreregistration preregistration) {
+    private Mono<OnboardingTicketRedemption> reject(OnboardingPreregistration preregistration, String reason) {
         return preregistrationRepository.deleteById(preregistration.id())
                 .then(auditService.record(AuthAuditEvents.ENTITY_PREREGISTRATION, preregistration.id(),
                         AuthAuditEvents.ONBOARDING_TICKET_REJECTED, null,
-                        Map.of("reason", REASON_AMBIGUOUS_ACCOUNT, "requested_by", preregistration.requestedBy())))
+                        Map.of("reason", reason, "requested_by", preregistration.requestedBy())))
                 .then(Mono.error(new InvalidTicketException()));
     }
 

@@ -19,6 +19,7 @@ import org.slf4j.Logger;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
+import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -90,9 +91,13 @@ class PasskeyRegistrationSteps {
     /**
      * Stores the verified passkey. It gets no device name nor user agent from the Wallet App: the name and the
      * type of a device are its Wallet Instance's (EUD-15 FR-04, tech-debt S08).
+     *
+     * @param lockedUntil see {@link UserPasskey#lockUntilFor}; {@code null} for the first passkey of the account
      */
-    Mono<UserPasskey> storePasskey(WalletUser user, VerifiedPasskeyRegistration verified, boolean prfSupported) {
-        var passkey = UserPasskey.register(user.getId(), verified, prfSupported, DEFAULT_DISPLAY_NAME, null);
+    Mono<UserPasskey> storePasskey(WalletUser user, VerifiedPasskeyRegistration verified, boolean prfSupported,
+                                   Instant lockedUntil) {
+        var passkey = UserPasskey.register(user.getId(), verified, prfSupported, DEFAULT_DISPLAY_NAME, null,
+                lockedUntil);
         return passkeyRepository.insert(passkey)
                 .flatMap(saved -> auditService.record(AuthAuditEvents.ENTITY_PASSKEY, saved.getId(),
                                 AuthAuditEvents.PASSKEY_REGISTERED, user.getId(),

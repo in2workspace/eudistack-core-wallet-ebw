@@ -18,6 +18,7 @@ public class WalletUserEntity implements Persistable<UUID> {
     private Instant createdAt;
     private Instant updatedAt;
     private String locale;
+    private String personRef;
 
     @Transient
     private boolean isNew = false;
@@ -49,4 +50,6 @@ public class WalletUserEntity implements Persistable<UUID> {
     public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
     public String getLocale() { return locale; }
     public void setLocale(String locale) { this.locale = locale; }
+    public String getPersonRef() { return personRef; }
+    public void setPersonRef(String personRef) { this.personRef = personRef; }
 }

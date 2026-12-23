@@ -36,6 +36,9 @@ public interface WalletCredentialRepository {
      */
     Flux<WalletCredential> findOrphanedExpired(Instant now);
 
+    /** The attestations obtained with that passkey ({@code passkey_id}), whatever their state. */
+    Flux<WalletCredential> findByUserIdAndPasskeyId(UUID userId, UUID passkeyId);
+
     /** Emits {@code true} if this call deleted the row, {@code false} if it was already gone. */
     Mono<Boolean> deleteIfExists(UUID id);
 }

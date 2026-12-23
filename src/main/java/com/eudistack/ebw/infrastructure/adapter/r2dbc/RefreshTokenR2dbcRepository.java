@@ -91,8 +91,10 @@ public class RefreshTokenR2dbcRepository implements RefreshTokenRepository {
             RETURNING session_id
             """;
 
-    static final String MARK_NOTICE_SQL = """
-            UPDATE refresh_token SET passkey_notice_pending = true WHERE session_id = :sessionId
+    static final String REVOKE_BY_PASSKEY_SQL = """
+            UPDATE refresh_token SET revoked = true
+             WHERE revoked = false AND passkey_id = :passkeyId
+            RETURNING session_id
             """;
 
     static final String MARK_FIRST_PASSKEY_SQL = """
@@ -226,8 +228,12 @@ public class RefreshTokenR2dbcRepository implements RefreshTokenRepository {
     }
 
     @Override
-    public Mono<Void> markPasskeyNoticePending(UUID sessionId) {
-        return databaseClient.sql(MARK_NOTICE_SQL).bind(SESSION_ID, sessionId).fetch().rowsUpdated().then();
+    public Flux<UUID> revokeByPasskeyId(UUID passkeyId) {
+        return databaseClient.sql(REVOKE_BY_PASSKEY_SQL)
+                .bind("passkeyId", passkeyId)
+                .map((row, metadata) -> row.get(SESSION_ID_COLUMN, UUID.class))
+                .all()
+                .distinct();
     }
 
     @Override

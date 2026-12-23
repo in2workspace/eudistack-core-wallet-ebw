@@ -26,6 +26,7 @@ public final class PublicRoutes {
                     "/api/v1/auth/sessions",
                     // Onboarding ticket (EUD-315): system token checked by SystemTokenWebFilter.
                     "/api/v1/onboarding-tickets",
+                    "/api/v1/onboarding-tickets/email-check",
                     // Redemption (optional session) and "it was not me": validated by the endpoints.
                     "/api/v1/auth/onboarding-tickets/redeem",
                     "/api/v1/auth/onboarding-tickets/disavowals"),

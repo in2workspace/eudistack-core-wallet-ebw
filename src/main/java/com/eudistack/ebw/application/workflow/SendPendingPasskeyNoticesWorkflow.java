@@ -13,6 +13,10 @@ import java.util.Map;
  * (revoked, or expired by inactivity or maximum duration) without binding or registering a Wallet Instance (EUD-8
  * AD-11). The mark is taken with a conditional update, so two service instances never send it twice; a failed
  * email is traced and not retried.
+ *
+ * <p>Since the lock of the added passkey, a registration no longer marks its session: the email goes right after
+ * the commit ({@link AddedPasskeyNotice}). Only the marks taken before that deployment are sent here, until they
+ * run out.
  */
 @Service
 public class SendPendingPasskeyNoticesWorkflow {

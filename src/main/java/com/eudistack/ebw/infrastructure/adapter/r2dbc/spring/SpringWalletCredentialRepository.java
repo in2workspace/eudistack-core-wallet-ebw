@@ -45,6 +45,14 @@ public interface SpringWalletCredentialRepository extends ReactiveCrudRepository
             """)
     Flux<WalletCredentialEntity> findOrphanedExpired(Instant now);
 
+    @Query("""
+            SELECT id, user_id, credential_raw, format, credential_config_id, kid, credential_type, vct,
+                   issuer, subject, issuance_date, expiration_date, status, issuer_metadata,
+                   holder_key_id, created_at, updated_at, passkey_id, bound, custody_mode
+            FROM wallet_credential WHERE user_id = :userId AND passkey_id = :passkeyId
+            """)
+    Flux<WalletCredentialEntity> findByUserIdAndPasskeyId(UUID userId, UUID passkeyId);
+
     @Modifying
     @Query("DELETE FROM wallet_credential WHERE id = :id")
     Mono<Long> deleteRowById(UUID id);

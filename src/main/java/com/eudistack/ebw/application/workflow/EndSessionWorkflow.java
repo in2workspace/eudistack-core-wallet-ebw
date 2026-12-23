@@ -8,16 +8,21 @@ import reactor.core.publisher.Mono;
 import java.util.Map;
 import java.util.UUID;
 
-/** Ends the current session, or every other session of the account (FR-11, FR-20). */
+/**
+ * Ends the current session, or every other session of the account (FR-11, FR-20). Ending the others needs a passkey
+ * with full permissions ({@link PasskeyLock}): a passkey added to the account cannot lock the holder out.
+ */
 @Service
 public class EndSessionWorkflow {
 
     private final AuthTokenService authTokenService;
     private final AuditService auditService;
+    private final PasskeyLock passkeyLock;
 
-    public EndSessionWorkflow(AuthTokenService authTokenService, AuditService auditService) {
+    public EndSessionWorkflow(AuthTokenService authTokenService, AuditService auditService, PasskeyLock passkeyLock) {
         this.authTokenService = authTokenService;
         this.auditService = auditService;
+        this.passkeyLock = passkeyLock;
     }
 
     /** Audits {@code SESSION_ENDED} only when this call ended the session, never for an already ended one. */
@@ -28,8 +33,15 @@ public class EndSessionWorkflow {
                         AuthAuditEvents.SESSION_ENDED, userId, Map.of("reason", "sign_out")));
     }
 
-    public Mono<Void> endOtherSessions(UUID userId, UUID currentSessionId) {
-        return authTokenService.endOtherSessions(userId, currentSessionId)
+    /**
+     * @throws com.eudistack.ebw.domain.model.exception.PasskeyLockedException (signal) the passkey of the session is
+     * locked
+     */
+    public Mono<Void> endOtherSessions(WalletSession session) {
+        var userId = session.userId();
+        var currentSessionId = session.sessionId();
+        return passkeyLock.requireFullPermissions(session)
+                .then(Mono.defer(() -> authTokenService.endOtherSessions(userId, currentSessionId)))
                 .defaultIfEmpty(0L)
                 .flatMap(revoked -> auditService.record(AuthAuditEvents.ENTITY_USER, userId,
                         AuthAuditEvents.OTHER_SESSIONS_ENDED, userId,

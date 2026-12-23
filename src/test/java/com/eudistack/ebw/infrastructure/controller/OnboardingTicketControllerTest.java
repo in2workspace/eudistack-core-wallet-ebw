@@ -1,5 +1,6 @@
 package com.eudistack.ebw.infrastructure.controller;
 
+import com.eudistack.ebw.application.workflow.CheckOnboardingEmailWorkflow;
 import com.eudistack.ebw.application.workflow.CreateOnboardingTicketWorkflow;
 import com.eudistack.ebw.application.workflow.CreateOnboardingTicketWorkflow.CreateOnboardingTicketCommand;
 import com.eudistack.ebw.application.workflow.GetOnboardingTicketStatusWorkflow;
@@ -36,6 +37,7 @@ class OnboardingTicketControllerTest {
     private CreateOnboardingTicketWorkflow workflow;
     private GetOnboardingTicketStatusWorkflow statusWorkflow;
     private WithdrawOnboardingTicketWorkflow withdrawWorkflow;
+    private CheckOnboardingEmailWorkflow emailCheckWorkflow;
     private WebTestClient client;
 
     @BeforeEach
@@ -43,11 +45,13 @@ class OnboardingTicketControllerTest {
         workflow = mock(CreateOnboardingTicketWorkflow.class);
         statusWorkflow = mock(GetOnboardingTicketStatusWorkflow.class);
         withdrawWorkflow = mock(WithdrawOnboardingTicketWorkflow.class);
+        emailCheckWorkflow = mock(CheckOnboardingEmailWorkflow.class);
         WebFilter authenticated = (exchange, chain) -> {
             exchange.getAttributes().put(SystemTokenWebFilter.SYSTEM_CALLER_ATTRIBUTE, new SystemCaller("portal"));
             return chain.filter(exchange);
         };
-        client = WebTestClient.bindToController(new OnboardingTicketController(workflow, statusWorkflow, withdrawWorkflow))
+        client = WebTestClient.bindToController(new OnboardingTicketController(workflow, statusWorkflow, withdrawWorkflow,
+                emailCheckWorkflow))
                 .controllerAdvice(new AuthProblemExceptionHandler(mock(RefreshCookies.class)))
                 .webFilter(authenticated)
                 .build();
@@ -161,7 +165,7 @@ class OnboardingTicketControllerTest {
     void create_withoutAuthenticatedSystem_answers500AndNeverCreatesATicket() {
         // Arrange
         var unauthenticated = WebTestClient
-                .bindToController(new OnboardingTicketController(workflow, statusWorkflow, withdrawWorkflow))
+                .bindToController(new OnboardingTicketController(workflow, statusWorkflow, withdrawWorkflow, emailCheckWorkflow))
                 .controllerAdvice(new AuthProblemExceptionHandler(mock(RefreshCookies.class)))
                 .build();
 
@@ -176,7 +180,7 @@ class OnboardingTicketControllerTest {
     void statusAndWithdraw_withoutAuthenticatedSystem_answer500AndNeverCallTheWorkflows() {
         // Arrange
         var unauthenticated = WebTestClient
-                .bindToController(new OnboardingTicketController(workflow, statusWorkflow, withdrawWorkflow))
+                .bindToController(new OnboardingTicketController(workflow, statusWorkflow, withdrawWorkflow, emailCheckWorkflow))
                 .controllerAdvice(new AuthProblemExceptionHandler(mock(RefreshCookies.class)))
                 .build();
 

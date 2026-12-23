@@ -170,7 +170,7 @@ class WebAuthn4jVerifierTest {
     private UserPasskey registeredPasskey() throws Exception {
         var challenge = random(32);
         VerifiedPasskeyRegistration registration = verifier.verifyRegistration(registrationJson(challenge), challenge, RP);
-        return UserPasskey.register(UUID.randomUUID(), registration, true, "Passkey", null);
+        return UserPasskey.register(UUID.randomUUID(), registration, true, "Passkey", null, null);
     }
 
     private String registrationJson(byte[] challenge) throws Exception {

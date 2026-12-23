@@ -133,4 +133,63 @@ class OnboardingDisavowalR2dbcRepositoryTest {
         StepVerifier.create(repository.deleteConsumedOrExpired()).expectNext(3L).verifyComplete();
         assertThat(db.executedSql.getFirst()).startsWith("DELETE FROM onboarding_disavowal");
     }
+
+    @Test
+    void insert_passkeyRow_bindsKindPasskeyAndNoTargets() {
+        // Arrange
+        var disavowal = OnboardingDisavowal.issue("hash", USER_ID, PASSKEY_ID, "verifier", REGISTERED_AT, true);
+
+        // Act & Assert
+        StepVerifier.create(repository.insert(disavowal)).expectNext(disavowal).verifyComplete();
+        assertThat(db.bindings)
+                .containsEntry("kind", "PASSKEY")
+                .containsEntry("targetEmailId", null)
+                .containsEntry("targetWalletInstanceId", null);
+    }
+
+    @Test
+    void insert_emailRow_bindsKindEmailAndTheEmailId() {
+        // Arrange
+        var emailId = UUID.randomUUID();
+        var disavowal = OnboardingDisavowal.forEmail("hash", USER_ID, emailId, "holder", REGISTERED_AT);
+
+        // Act & Assert
+        StepVerifier.create(repository.insert(disavowal)).expectNext(disavowal).verifyComplete();
+        assertThat(db.bindings)
+                .containsEntry("kind", "EMAIL")
+                .containsEntry("targetEmailId", emailId)
+                .containsEntry("targetWalletInstanceId", null)
+                .containsEntry("passkeyId", null);
+    }
+
+    @Test
+    void insert_deviceRow_bindsKindDeviceAndTheInstanceId() {
+        // Arrange
+        var instanceId = UUID.randomUUID();
+        var disavowal = OnboardingDisavowal.forDevice("hash", USER_ID, instanceId, "holder", REGISTERED_AT);
+
+        // Act & Assert
+        StepVerifier.create(repository.insert(disavowal)).expectNext(disavowal).verifyComplete();
+        assertThat(db.bindings)
+                .containsEntry("kind", "DEVICE")
+                .containsEntry("targetWalletInstanceId", instanceId)
+                .containsEntry("targetEmailId", null);
+    }
+
+    @Test
+    void consume_deviceRow_mapsKindAndTarget() {
+        // Arrange
+        var instanceId = UUID.randomUUID();
+        stubRow();
+        when(db.row.get("kind", String.class)).thenReturn("DEVICE");
+        when(db.row.get("target_wallet_instance_id", UUID.class)).thenReturn(instanceId);
+
+        // Act & Assert
+        StepVerifier.create(repository.consume("hash"))
+                .assertNext(row -> {
+                    assertThat(row.kind()).isEqualTo(OnboardingDisavowal.Kind.DEVICE);
+                    assertThat(row.targetWalletInstanceId()).isEqualTo(instanceId);
+                })
+                .verifyComplete();
+    }
 }

@@ -1,11 +1,14 @@
 package com.eudistack.ebw.infrastructure.controller;
 
+import com.eudistack.ebw.application.workflow.CheckOnboardingEmailWorkflow;
 import com.eudistack.ebw.application.workflow.CreateOnboardingTicketWorkflow;
 import com.eudistack.ebw.application.workflow.CreateOnboardingTicketWorkflow.CreateOnboardingTicketCommand;
 import com.eudistack.ebw.application.workflow.GetOnboardingTicketStatusWorkflow;
 import com.eudistack.ebw.application.workflow.WithdrawOnboardingTicketWorkflow;
 import com.eudistack.ebw.domain.model.exception.OnboardingTicketNotFoundException;
 import com.eudistack.ebw.infrastructure.controller.dto.CreateOnboardingTicketRequest;
+import com.eudistack.ebw.infrastructure.controller.dto.EmailCheckRequest;
+import com.eudistack.ebw.infrastructure.controller.dto.EmailCheckResponse;
 import com.eudistack.ebw.infrastructure.controller.dto.OnboardingTicketResponse;
 import com.eudistack.ebw.infrastructure.security.SystemCaller;
 import com.eudistack.ebw.infrastructure.security.SystemTokenWebFilter;
@@ -39,13 +42,16 @@ public class OnboardingTicketController {
     private final CreateOnboardingTicketWorkflow createWorkflow;
     private final GetOnboardingTicketStatusWorkflow statusWorkflow;
     private final WithdrawOnboardingTicketWorkflow withdrawWorkflow;
+    private final CheckOnboardingEmailWorkflow emailCheckWorkflow;
 
     public OnboardingTicketController(CreateOnboardingTicketWorkflow createWorkflow,
                                       GetOnboardingTicketStatusWorkflow statusWorkflow,
-                                      WithdrawOnboardingTicketWorkflow withdrawWorkflow) {
+                                      WithdrawOnboardingTicketWorkflow withdrawWorkflow,
+                                      CheckOnboardingEmailWorkflow emailCheckWorkflow) {
         this.createWorkflow = createWorkflow;
         this.statusWorkflow = statusWorkflow;
         this.withdrawWorkflow = withdrawWorkflow;
+        this.emailCheckWorkflow = emailCheckWorkflow;
     }
 
     @PostMapping
@@ -58,8 +64,21 @@ public class OnboardingTicketController {
             return Mono.error(new IllegalStateException("No authenticated system on /onboarding-tickets"));
         }
         return createWorkflow.create(new CreateOnboardingTicketCommand(request.email(), request.credentialOffer(),
-                        request.expiresIn(), caller.id()))
+                        request.expiresIn(), caller.id(), request.personRef()))
                 .map(OnboardingTicketResponse::from);
+    }
+
+    /**
+     * Whether the email may be used by the person: {@code {"available":false}} only if it is in an account of another
+     * person (C3). Same system token as the other routes; it creates nothing.
+     */
+    @PostMapping("/email-check")
+    public Mono<EmailCheckResponse> emailCheck(@Valid @RequestBody EmailCheckRequest request,
+                                               ServerWebExchange exchange) {
+        return Mono.defer(() -> {
+            callerOf(exchange);
+            return emailCheckWorkflow.isAvailable(request.email(), request.personRef());
+        }).map(EmailCheckResponse::new);
     }
 
     /** {@code {"status":"pending"|"opened"}}; 404 for an unknown, expired or foreign ticket. */
