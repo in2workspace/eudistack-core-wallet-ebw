@@ -1,5 +1,9 @@
 # Local inputs and outputs (contain private keys, credentials and personal data)
 *.csv
 *.sql
+*.txt
+# Versioned script, not a generated file
+!empty_target.sql
 .env
 .venv/
+__pycache__/
