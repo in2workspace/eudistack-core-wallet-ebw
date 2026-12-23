@@ -160,4 +160,34 @@ class OnboardingTicketControllerTest {
         client.delete().uri(TICKET_PATH).exchange().expectStatus().isNotFound()
                 .expectBody().jsonPath("$.type").isEqualTo("ticket_not_found");
     }
+
+    @Test
+    void create_withoutAuthenticatedSystem_answers500AndNeverCreatesATicket() {
+        // Arrange
+        var unauthenticated = WebTestClient
+                .bindToController(new OnboardingTicketController(workflow, statusWorkflow, withdrawWorkflow))
+                .controllerAdvice(new AuthProblemExceptionHandler(mock(RefreshCookies.class)))
+                .build();
+
+        // Act + Assert
+        unauthenticated.post().uri("/api/v1/onboarding-tickets").contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("email", "ana@example.com")).exchange()
+                .expectStatus().is5xxServerError();
+        verify(workflow, never()).create(any());
+    }
+
+    @Test
+    void statusAndWithdraw_withoutAuthenticatedSystem_answer500AndNeverCallTheWorkflows() {
+        // Arrange
+        var unauthenticated = WebTestClient
+                .bindToController(new OnboardingTicketController(workflow, statusWorkflow, withdrawWorkflow))
+                .controllerAdvice(new AuthProblemExceptionHandler(mock(RefreshCookies.class)))
+                .build();
+
+        // Act + Assert
+        unauthenticated.get().uri(TICKET_PATH).exchange().expectStatus().is5xxServerError();
+        unauthenticated.delete().uri(TICKET_PATH).exchange().expectStatus().is5xxServerError();
+        verify(statusWorkflow, never()).status(any(), any());
+        verify(withdrawWorkflow, never()).withdraw(any(), any());
+    }
 }

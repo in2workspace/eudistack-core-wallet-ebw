@@ -11,6 +11,8 @@ import org.springframework.security.web.server.util.matcher.ServerWebExchangeMat
  */
 public final class PublicRoutes {
 
+    private static final String ONBOARDING_TICKET_PATH = "/api/v1/onboarding-tickets/*";
+
     public static final ServerWebExchangeMatcher MATCHER = ServerWebExchangeMatchers.matchers(
             ServerWebExchangeMatchers.pathMatchers(HttpMethod.POST,
                     "/api/v1/auth/register",
@@ -29,9 +31,9 @@ public final class PublicRoutes {
                     "/api/v1/auth/onboarding-tickets/redeem",
                     "/api/v1/auth/onboarding-tickets/disavowals"),
             // Status and withdrawal of a ticket by the system that requested it: same system token.
-            ServerWebExchangeMatchers.pathMatchers(HttpMethod.GET, "/api/v1/onboarding-tickets/*"),
-            ServerWebExchangeMatchers.pathMatchers(HttpMethod.HEAD, "/api/v1/onboarding-tickets/*"),
-            ServerWebExchangeMatchers.pathMatchers(HttpMethod.DELETE, "/api/v1/onboarding-tickets/*"),
+            ServerWebExchangeMatchers.pathMatchers(HttpMethod.GET, ONBOARDING_TICKET_PATH),
+            ServerWebExchangeMatchers.pathMatchers(HttpMethod.HEAD, ONBOARDING_TICKET_PATH),
+            ServerWebExchangeMatchers.pathMatchers(HttpMethod.DELETE, ONBOARDING_TICKET_PATH),
             ServerWebExchangeMatchers.pathMatchers("/health", "/health/**"),
             // EUDISTACK-413: public wallet discovery endpoint (AC-03 — no auth required).
             // The canonical path is served by WellKnownCanonicalHandler at Netty level

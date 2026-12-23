@@ -2,6 +2,8 @@ package com.eudistack.ebw.infrastructure.adapter.r2dbc;
 
 import com.eudistack.ebw.domain.model.ExpiredPreregistration;
 import com.eudistack.ebw.domain.model.OnboardingPreregistration;
+import com.eudistack.ebw.domain.model.OnboardingTicketStatus;
+import com.eudistack.ebw.domain.model.OnboardingTicketWithdrawal;
 import com.eudistack.ebw.keymanager.infrastructure.adapter.r2dbc.DatabaseClientStub;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -168,6 +170,83 @@ class OnboardingPreregistrationR2dbcRepositoryTest {
         // Act & Assert
         StepVerifier.create(repository.deleteExpired())
                 .expectNext(new ExpiredPreregistration(ID, "verifier", false))
+                .verifyComplete();
+    }
+
+    @Test
+    void statusOf_redeemedRow_emitsOpenedAndBindsIdAndSystem() {
+        // Arrange
+        when(db.row.get("opened", Boolean.class)).thenReturn(true);
+
+        // Act & Assert
+        StepVerifier.create(repository.statusOf(ID, "verifier")).expectNext(OnboardingTicketStatus.OPENED)
+                .verifyComplete();
+        assertThat(db.executedSql.getFirst()).contains("requested_by = :requestedBy");
+        assertThat(db.bindings).containsEntry("id", ID).containsEntry("requestedBy", "verifier");
+    }
+
+    @Test
+    void statusOf_pendingRow_emitsPending() {
+        // Arrange
+        when(db.row.get("opened", Boolean.class)).thenReturn(false);
+
+        // Act & Assert
+        StepVerifier.create(repository.statusOf(ID, "verifier")).expectNext(OnboardingTicketStatus.PENDING)
+                .verifyComplete();
+    }
+
+    @Test
+    void statusOf_noRow_completesEmpty() {
+        // Arrange
+        db.rowPresent = false;
+
+        // Act & Assert
+        StepVerifier.create(repository.statusOf(ID, "verifier")).verifyComplete();
+    }
+
+    @Test
+    void withdraw_pendingTicketOfTheSystem_emitsWithdrawnWithoutAskingTheStatus() {
+        // Act & Assert
+        StepVerifier.create(repository.withdraw(ID, "verifier")).expectNext(OnboardingTicketWithdrawal.WITHDRAWN)
+                .verifyComplete();
+        assertThat(db.executedSql).hasSize(1);
+        assertThat(db.executedSql.getFirst()).startsWith("DELETE FROM onboarding_preregistration")
+                .contains("redeemed_at IS NULL");
+        assertThat(db.bindings).containsEntry("id", ID).containsEntry("requestedBy", "verifier");
+    }
+
+    @Test
+    void withdraw_nothingDeletedAndRowRedeemed_emitsOpened() {
+        // Arrange
+        db.rowPresentSequence.add(false);
+        db.rowPresentSequence.add(true);
+        when(db.row.get("opened", Boolean.class)).thenReturn(true);
+
+        // Act & Assert
+        StepVerifier.create(repository.withdraw(ID, "verifier")).expectNext(OnboardingTicketWithdrawal.OPENED)
+                .verifyComplete();
+        assertThat(db.executedSql).hasSize(2);
+    }
+
+    @Test
+    void withdraw_nothingDeletedAndRowStillPending_emitsNotFound() {
+        // Arrange
+        db.rowPresentSequence.add(false);
+        db.rowPresentSequence.add(true);
+        when(db.row.get("opened", Boolean.class)).thenReturn(false);
+
+        // Act & Assert
+        StepVerifier.create(repository.withdraw(ID, "verifier")).expectNext(OnboardingTicketWithdrawal.NOT_FOUND)
+                .verifyComplete();
+    }
+
+    @Test
+    void withdraw_nothingDeletedAndNoRow_emitsNotFound() {
+        // Arrange
+        db.rowPresent = false;
+
+        // Act & Assert
+        StepVerifier.create(repository.withdraw(ID, "verifier")).expectNext(OnboardingTicketWithdrawal.NOT_FOUND)
                 .verifyComplete();
     }
 }

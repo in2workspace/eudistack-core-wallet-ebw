@@ -6,8 +6,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
@@ -15,6 +18,7 @@ import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -204,5 +208,25 @@ class SystemTokenWebFilterTest {
 
         // Act + Assert
         assertThat(untrusted.publicOrigin(onboardingTickets().getRequest())).isEqualTo("http://internal:8080");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/v1/onboarding-tickets", "/api/v1/onboarding-tickets;x=1", "/api/v1/onboarding-tickets/",
+            ONE_TICKET, ONE_TICKET + ";x=1", ONE_TICKET + "/", ONE_TICKET + "/extra"})
+    void systemRoutes_areExactlyThePublicOnboardingTicketRoutes(String path) {
+        // A route that is public without a session and not checked here would be open without any token
+        for (var method : List.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.POST, HttpMethod.PUT, HttpMethod.PATCH,
+                HttpMethod.DELETE, HttpMethod.OPTIONS)) {
+            // Arrange
+            var exchange = MockServerWebExchange.from(MockServerHttpRequest.method(method, path));
+
+            // Act
+            var isPublic = PublicRoutes.MATCHER.matches(exchange).block().isMatch();
+
+            // Assert
+            assertThat(SystemTokenWebFilter.isSystemRoute(exchange.getRequest()))
+                    .as("%s %s", method, path)
+                    .isEqualTo(isPublic);
+        }
     }
 }

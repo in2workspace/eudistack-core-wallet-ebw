@@ -1317,6 +1317,30 @@ class OnboardingTicketIT extends IntegrationTestBase {
     }
 
     @Test
+    void withdrawal_traceFails_keepsTheTicketAndCanBeRetried() throws SQLException {
+        // Arrange: the database rejects the audit event of the withdrawal
+        var id = issue(email("untraced")).get("ticketId");
+        var schema = TEST_TENANT + "_business_wallet";
+        var row = "onboarding_preregistration WHERE id = '" + id + "'";
+        try (Connection conn = DriverManager.getConnection(postgres.getJdbcUrl(), "test", "test");
+             var statement = conn.createStatement()) {
+            statement.execute("ALTER TABLE " + schema + ".audit_log ADD CONSTRAINT no_withdrawal_trace"
+                    + " CHECK (action <> 'ONBOARDING_TICKET_WITHDRAWN') NOT VALID");
+            try {
+                // Act
+                withdrawTicket(adminToken(), id).expectStatus().is5xxServerError();
+
+                // Assert
+                assertThat(countInTestTenant(row)).isEqualTo(1);
+            } finally {
+                statement.execute("ALTER TABLE " + schema + ".audit_log DROP CONSTRAINT no_withdrawal_trace");
+            }
+        }
+        withdrawTicket(adminToken(), id).expectStatus().isNoContent();
+        assertThat(countInTestTenant(row)).isZero();
+    }
+
+    @Test
     void withdrawal_opened_answers409TicketOpenedAndKeepsIt() {
         // Arrange
         var issued = issue(email("opened"));

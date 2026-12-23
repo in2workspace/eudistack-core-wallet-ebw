@@ -18,6 +18,8 @@ import java.util.UUID;
 @Repository
 public class OnboardingPreregistrationR2dbcRepository implements OnboardingPreregistrationRepository {
 
+    private static final String REQUESTED_BY = "requestedBy";
+
     private static final String COLUMNS = "id, token_hash, email, credential_offer, requested_by, "
             + "webauthn_user_handle, expires_at, redeemed_at, created_at, person_ref";
 
@@ -70,7 +72,7 @@ public class OnboardingPreregistrationR2dbcRepository implements OnboardingPrere
                 .bind("id", preregistration.id())
                 .bind("tokenHash", preregistration.tokenHash())
                 .bind("email", preregistration.email())
-                .bind("requestedBy", preregistration.requestedBy())
+                .bind(REQUESTED_BY, preregistration.requestedBy())
                 .bind("expiresAt", preregistration.expiresAt())
                 .bind("createdAt", preregistration.createdAt());
         spec = preregistration.credentialOffer() == null
@@ -120,7 +122,7 @@ public class OnboardingPreregistrationR2dbcRepository implements OnboardingPrere
     public Mono<OnboardingTicketStatus> statusOf(UUID id, String requestedBy) {
         return databaseClient.sql(STATUS_SQL)
                 .bind("id", id)
-                .bind("requestedBy", requestedBy)
+                .bind(REQUESTED_BY, requestedBy)
                 .map((row, metadata) -> Boolean.TRUE.equals(row.get("opened", Boolean.class))
                         ? OnboardingTicketStatus.OPENED : OnboardingTicketStatus.PENDING)
                 .one();
@@ -135,7 +137,7 @@ public class OnboardingPreregistrationR2dbcRepository implements OnboardingPrere
     public Mono<OnboardingTicketWithdrawal> withdraw(UUID id, String requestedBy) {
         return databaseClient.sql(WITHDRAW_SQL)
                 .bind("id", id)
-                .bind("requestedBy", requestedBy)
+                .bind(REQUESTED_BY, requestedBy)
                 .map((row, metadata) -> OnboardingTicketWithdrawal.WITHDRAWN)
                 .one()
                 .switchIfEmpty(Mono.defer(() -> statusOf(id, requestedBy)

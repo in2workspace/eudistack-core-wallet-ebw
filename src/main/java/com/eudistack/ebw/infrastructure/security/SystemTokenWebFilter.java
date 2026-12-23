@@ -90,7 +90,8 @@ public class SystemTokenWebFilter implements WebFilter, Ordered {
                     return chain.filter(exchange);
                 })
                 .onErrorResume(SystemTokenRejectedException.class, e -> {
-                    log.info("System token rejected on {}: {}", ONBOARDING_TICKETS_PATH, e.getReason());
+                    log.info("System token rejected on {} {}: {}", request.getMethod(),
+                            request.getPath().pathWithinApplication().value(), e.getReason());
                     return write(exchange, e.getStatus(), e.getType());
                 })
                 .onErrorResume(VerifierUnavailableException.class, e -> {
@@ -99,7 +100,7 @@ public class SystemTokenWebFilter implements WebFilter, Ordered {
                 });
     }
 
-    private static boolean isSystemRoute(ServerHttpRequest request) {
+    static boolean isSystemRoute(ServerHttpRequest request) {
         var path = request.getPath().pathWithinApplication();
         var method = request.getMethod();
         if (HttpMethod.POST.equals(method)) {
