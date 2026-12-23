@@ -27,6 +27,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.doReturn;
 
 /** Unit tests for {@link DisavowalLinks}: the token of the email-added and new-device notices (D2, D3). */
 @ExtendWith(MockitoExtension.class)
@@ -118,7 +119,7 @@ class DisavowalLinksTest {
     void forDevice_rowCannotBeStored_givesNoLinkAndDoesNotFail() {
         // Arrange: best effort
         when(onboardingSettings.current()).thenReturn(Mono.just(settings(WALLET_URL)));
-        org.mockito.Mockito.doReturn(Mono.error(new IllegalStateException("db down")))
+        doReturn(Mono.error(new IllegalStateException("db down")))
                 .when(disavowalRepository).insert(any());
 
         // Act + Assert

@@ -98,7 +98,7 @@ public class WalletInstanceNotices {
                                     return Mono.just(false);
                                 }))
                         .reduce(false, Boolean::logicalOr)
-                        .flatMap(anySent -> anySent ? Mono.<Void>empty()
+                        .flatMap(anySent -> Boolean.TRUE.equals(anySent) ? Mono.<Void>empty()
                                 : Mono.<Void>error(new IllegalStateException("No address got the notice"))))
                 .timeout(NOTICE_TIMEOUT)
                 .then(auditService.record(AuthAuditEvents.ENTITY_PASSKEY, passkeyId,

@@ -80,12 +80,17 @@ public class AccountEmailNotices {
      */
     public Mono<Void> noticesChanged(WalletUser user, String previous, String current) {
         return addressesOf(user, null).flatMap(all -> Flux.fromIterable(all)
-                .concatMap(to -> to.equalsIgnoreCase(current)
-                        ? send(user, to, Kind.NOTICES_NEW, previous)
-                        : to.equalsIgnoreCase(previous)
-                                ? send(user, to, Kind.NOTICES_PREVIOUS, current)
-                                : send(user, to, Kind.NOTICES_CHANGED, current))
+                .concatMap(to -> sendNoticesChanged(user, to, previous, current))
                 .then());
+    }
+
+    /** The new address learns the previous one; every other address learns the new one. */
+    private Mono<Void> sendNoticesChanged(WalletUser user, String to, String previous, String current) {
+        if (to.equalsIgnoreCase(current)) {
+            return send(user, to, Kind.NOTICES_NEW, previous);
+        }
+        var kind = to.equalsIgnoreCase(previous) ? Kind.NOTICES_PREVIOUS : Kind.NOTICES_CHANGED;
+        return send(user, to, kind, current);
     }
 
     /**

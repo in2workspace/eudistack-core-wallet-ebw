@@ -255,7 +255,7 @@ public class PasskeyAuthenticationWorkflow {
         return existingAccountPolicy.isEffective()
                 .flatMap(effective -> userRepository.lockById(user.getId())
                         .then(preregistrationRepository.findById(preregistrationId))
-                        .flatMap(preregistration -> (effective && !keyLocked
+                        .flatMap(preregistration -> (Boolean.TRUE.equals(effective) && !keyLocked
                                 ? personBinding.bind(user, preregistration)
                                 : Mono.just(PersonBinding.Result.NOTHING))
                                 .flatMap(binding -> preregistrationRepository.deleteById(preregistrationId)

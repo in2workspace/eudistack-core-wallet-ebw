@@ -31,7 +31,6 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -161,8 +160,8 @@ class DeletePasskeyWorkflowTest {
 
         // Assert
         verify(passkeyRepository).deleteById(sessionPasskey.getId());
-        verify(auditService).record(eq("passkey"), eq(sessionPasskey.getId()), eq(AuthAuditEvents.PASSKEY_DELETED),
-                eq(user.getId()), eq(Map.of("current", true)));
+        verify(auditService).record("passkey", sessionPasskey.getId(), AuthAuditEvents.PASSKEY_DELETED,
+                user.getId(), Map.of("current", true));
     }
 
     @Test

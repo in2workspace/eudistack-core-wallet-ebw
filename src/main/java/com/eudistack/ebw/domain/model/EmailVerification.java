@@ -12,7 +12,7 @@ public class EmailVerification {
     private Instant expiresAt;
     private boolean used;
     private Instant createdAt;
-    private OtpPurpose purpose;
+    private final OtpPurpose purpose;
 
     public EmailVerification(UUID id, String userEmail, String codeHash, int attempts,
                              Instant expiresAt, boolean used, Instant createdAt) {

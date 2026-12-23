@@ -134,7 +134,7 @@ public class NotifyOnboardingAccountCreatedWorkflow {
                                             return Mono.just(false);
                                         }))
                                 .reduce(false, Boolean::logicalOr)
-                                .flatMap(anySent -> anySent ? Mono.<Void>empty()
+                                .flatMap(anySent -> Boolean.TRUE.equals(anySent) ? Mono.<Void>empty()
                                         : Mono.<Void>error(new IllegalStateException("No address got the email")))))
                 .timeout(NOTICE_TIMEOUT);
     }

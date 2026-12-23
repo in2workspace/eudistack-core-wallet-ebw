@@ -65,7 +65,7 @@ public class PersonBinding {
                 .flatMap(bound -> userRepository.findByPersonRef(personRef)
                         .map(owner -> owner.getId().equals(user.getId()))
                         .defaultIfEmpty(false)
-                        .flatMap(isTheirs -> isTheirs
+                        .flatMap(isTheirs -> Boolean.TRUE.equals(isTheirs)
                                 ? addEmail(user, preregistration.email()).map(Optional::of)
                                         .defaultIfEmpty(Optional.empty())
                                 : Mono.just(Optional.<AccountEmail>empty()))

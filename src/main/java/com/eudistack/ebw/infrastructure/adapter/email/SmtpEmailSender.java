@@ -48,6 +48,7 @@ import java.util.function.Function;
 public class SmtpEmailSender implements EmailSender {
 
     private static final String OTP_TEMPLATE = "verification-code-email";
+    private static final String SUBJECT_SUFFIX = ".subject";
     private static final String OTP_SUBJECT_KEY = "email.tx-code.subject";
     private static final String NEW_PASSKEY_TEMPLATE = "new-passkey-email";
     private static final String NEW_PASSKEY_SUBJECT_KEY = "email.new-passkey.subject";
@@ -129,11 +130,11 @@ public class SmtpEmailSender implements EmailSender {
             case DEVICE -> "email.onboarding-alert.device";
             case PASSKEY -> alert.accountCreated() ? "email.onboarding-alert" : "email.onboarding-alert.added";
         };
-        return sendBranded(securityContact, ONBOARDING_ALERT_TEMPLATE, prefix + ".subject", zone -> Map.of(
+        return sendBranded(securityContact, ONBOARDING_ALERT_TEMPLATE, prefix + SUBJECT_SUFFIX, zone -> Map.of(
                 "maskedEmail", alert.maskedEmail(),
                 "registeredAt", EMAIL_DATE.format(alert.registeredAt().atZone(zone)) + " "
                         + EMAIL_TIME.format(alert.registeredAt().atZone(zone)),
-                "subjectKey", prefix + ".subject",
+                "subjectKey", prefix + SUBJECT_SUFFIX,
                 "bodyKey", prefix + ".body",
                 "registeredKey", prefix + ".registered",
                 "actionsKey", alert.kind() == OnboardingDisavowal.Kind.PASSKEY
@@ -180,8 +181,8 @@ public class SmtpEmailSender implements EmailSender {
             case NOTICES_PREVIOUS -> "notices-previous";
             case NOTICES_CHANGED -> "notices-changed";
         };
-        return sendBranded(email, ACCOUNT_EMAIL_TEMPLATE, prefix + ".subject", zone -> withDisavowal(Map.of(
-                "subjectKey", prefix + ".subject",
+        return sendBranded(email, ACCOUNT_EMAIL_TEMPLATE, prefix + SUBJECT_SUFFIX, zone -> withDisavowal(Map.of(
+                "subjectKey", prefix + SUBJECT_SUFFIX,
                 "bodyKey", prefix + ".body",
                 "hintKey", prefix + ".hint",
                 DATE, EMAIL_DATE.format(notice.at().atZone(zone)),

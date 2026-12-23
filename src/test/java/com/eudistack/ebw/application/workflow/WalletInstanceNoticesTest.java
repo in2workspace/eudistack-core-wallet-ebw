@@ -30,6 +30,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.times;
 
 /** Unit tests for {@link WalletInstanceNotices}: a single email per device registration (EUD-15 FR-08, AC-09, AC-10). */
 @ExtendWith(MockitoExtension.class)
@@ -241,7 +242,7 @@ class WalletInstanceNoticesTest {
 
         verify(emailSender).sendNewPasskeyNotice(eq("ana@example.com"), any(), eq(CA));
         verify(emailSender).sendNewPasskeyNotice(eq("Second@Example.com"), any(), eq(CA));
-        verify(emailSender, org.mockito.Mockito.times(2)).sendNewPasskeyNotice(anyString(), any(), any());
+        verify(emailSender, times(2)).sendNewPasskeyNotice(anyString(), any(), any());
         verify(auditService).record("passkey", passkeyId, AuthAuditEvents.NEW_PASSKEY_NOTICE_SENT, user.getId(),
                 Map.of());
     }

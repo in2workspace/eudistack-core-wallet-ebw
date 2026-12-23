@@ -33,6 +33,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.times;
 
 /**
  * The 7-day lock of a passkey added to an account that already had one, on a real database: the lock itself, the
@@ -397,7 +398,7 @@ class PasskeyLockIT extends IntegrationTestBase {
         withUrl.renameDevice(keys.added().accessToken(), keys.oldDevice(), "Not yours")
                 .expectStatus().isForbidden().expectBody().jsonPath("$.type").isEqualTo("passkey_locked");
         assertThat(withUrl.query("SELECT display_name FROM wallet_instance WHERE id = '" + keys.oldDevice() + "'")
-                .getFirst().get("display_name")).isEqualTo("Old Mac");
+                .getFirst()).containsEntry("display_name", "Old Mac");
 
         withUrl.renameDevice(keys.added().accessToken(), keys.addedDevice(), "My phone").expectStatus().isOk();
         withUrl.renameDevice(keys.old().accessToken(), keys.addedDevice(), "Their phone").expectStatus().isOk();
@@ -620,7 +621,7 @@ class PasskeyLockIT extends IntegrationTestBase {
         withoutUrl.sendPending();
 
         // One from the registration and one from the old mark
-        verify(emailSender, org.mockito.Mockito.times(2)).sendNewPasskeyNotice(eq(email), any(), any());
+        verify(emailSender, times(2)).sendNewPasskeyNotice(eq(email), any(), any());
         assertThat(withoutUrl.count("refresh_token WHERE passkey_notice_pending")).isZero();
     }
 

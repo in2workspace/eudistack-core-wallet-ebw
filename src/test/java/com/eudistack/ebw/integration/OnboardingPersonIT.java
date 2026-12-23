@@ -1,7 +1,6 @@
 package com.eudistack.ebw.integration;
 
 import com.eudistack.ebw.domain.model.AccountCreatedNotice;
-import com.eudistack.ebw.domain.model.AccountEmailNotice;
 import com.eudistack.ebw.support.FakeVerifierServer;
 import com.eudistack.ebw.support.SoftwareAuthenticator;
 import com.eudistack.ebw.support.TestSystemTokens;
@@ -9,7 +8,6 @@ import com.eudistack.ebw.support.WalletAuthClient;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -34,6 +32,7 @@ import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * The onboarding ticket with a person reference (C3) and the registration in an account that already has keys (C4),
@@ -276,7 +275,7 @@ class OnboardingPersonIT extends IntegrationTestBase {
             notices.add(invocation.getArgument(1));
             return Mono.empty();
         }).when(emailSender).sendAccountCreatedNotice(anyString(), any(), any());
-        org.mockito.Mockito.when(emailSender.sendOnboardingAlert(anyString(), any(), any())).thenReturn(Mono.empty());
+        when(emailSender.sendOnboardingAlert(anyString(), any(), any())).thenReturn(Mono.empty());
     }
 
     // ------------------------------------------------------------------ the ticket request and the check

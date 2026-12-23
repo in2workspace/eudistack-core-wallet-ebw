@@ -15,6 +15,8 @@ import java.util.UUID;
 @Repository
 public class AccountEmailR2dbcRepository implements AccountEmailRepository {
 
+    private static final String EMAIL = "email";
+
     private static final String USER_ID = "userId";
 
     private static final String COLUMNS = "id, user_id, email, created_at";
@@ -78,7 +80,7 @@ public class AccountEmailR2dbcRepository implements AccountEmailRepository {
         return databaseClient.sql(INSERT_SQL)
                 .bind("id", email.id())
                 .bind(USER_ID, email.userId())
-                .bind("email", email.email())
+                .bind(EMAIL, email.email())
                 .bind("createdAt", email.createdAt())
                 .fetch().rowsUpdated()
                 .map(rows -> rows > 0);
@@ -98,7 +100,7 @@ public class AccountEmailR2dbcRepository implements AccountEmailRepository {
         return databaseClient.sql(ENSURE_SQL)
                 .bind("id", UUID.randomUUID())
                 .bind(USER_ID, userId)
-                .bind("email", noticesEmail)
+                .bind(EMAIL, noticesEmail)
                 .fetch().rowsUpdated()
                 .then();
     }
@@ -107,7 +109,7 @@ public class AccountEmailR2dbcRepository implements AccountEmailRepository {
         return new AccountEmail(
                 row.get("id", UUID.class),
                 row.get("user_id", UUID.class),
-                row.get("email", String.class),
+                row.get(EMAIL, String.class),
                 row.get("created_at", Instant.class));
     }
 }

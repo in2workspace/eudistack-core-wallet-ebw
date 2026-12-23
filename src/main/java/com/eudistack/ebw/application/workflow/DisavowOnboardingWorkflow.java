@@ -124,14 +124,14 @@ public class DisavowOnboardingWorkflow {
     private Mono<DisavowedChange> undoEmail(OnboardingDisavowal disavowal) {
         // As AccountEmailsWorkflow.remove: a ticket obtained with the removed address must not outlive it.
         return bindingUndo.undo(disavowal.userId(), disavowal.targetEmailId(), false)
-                .flatMap(removed -> (removed
+                .flatMap(removed -> (Boolean.TRUE.equals(removed)
                                 ? registrationTicketRepository.revokeUsableByUserId(disavowal.userId())
                                 : Mono.just(0L))
                         .flatMap(tickets -> auditService.record(ENTITY_DISAVOWAL, disavowal.id(),
                                 AuthAuditEvents.ONBOARDING_DISAVOWED, disavowal.userId(),
                                 Map.of("kind", Kind.EMAIL.name(), "email_removed", removed,
                                         "registration_tickets_revoked", tickets)))
-                        .thenReturn(removed ? DisavowedChange.EMAIL : DisavowedChange.NONE));
+                        .thenReturn(Boolean.TRUE.equals(removed) ? DisavowedChange.EMAIL : DisavowedChange.NONE));
     }
 
     private Mono<Void> undoDevice(OnboardingDisavowal disavowal) {

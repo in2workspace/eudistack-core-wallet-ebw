@@ -33,6 +33,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.when;
 
 /**
  * The emails of the account (C4) on a real database: listing, the code, adding, the notices email, removing, the
@@ -332,7 +334,7 @@ class AccountEmailsIT extends IntegrationTestBase {
         a.add(session.accessToken(), second.toUpperCase(), "123456")
                 .expectStatus().isOk().expectBody().jsonPath("$.id").isEqualTo(id);
         assertThat(a.emails(session.accessToken())).hasSize(2);
-        verify(emailSender, org.mockito.Mockito.times(1)).sendAccountEmailNotice(anyString(), any(), any());
+        verify(emailSender, times(1)).sendAccountEmailNotice(anyString(), any(), any());
     }
 
     @Test
@@ -418,7 +420,7 @@ class AccountEmailsIT extends IntegrationTestBase {
         var second = email("nf2");
         var session = a.account(first);
         var id = a.addWithCode(session.accessToken(), second);
-        org.mockito.Mockito.when(emailSender.sendAccountEmailNotice(anyString(), any(), any()))
+        when(emailSender.sendAccountEmailNotice(anyString(), any(), any()))
                 .thenReturn(Mono.error(new IllegalStateException("smtp down")));
 
         a.makeNotices(session.accessToken(), id).expectStatus().isNoContent();

@@ -229,7 +229,8 @@ public class PasskeyRegistrationWorkflow {
         return ticketService.consume(ticket)
                 .then(userRepository.lockById(user.getId()))
                 .then(userRepository.hasPasskeyHistory(user.getId()))
-                .flatMap(hadPasskeys -> {
+                .flatMap(hadAny -> {
+                    boolean hadPasskeys = Boolean.TRUE.equals(hadAny);
                     boolean linkable = AddedPasskeyNotice.resolve(linkability, hadPasskeys);
                     var now = Instant.now();
                     return steps.storePasskey(user, verified, prfSupported, UserPasskey.lockUntilFor(hadPasskeys, now))

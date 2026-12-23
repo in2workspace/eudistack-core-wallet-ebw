@@ -55,7 +55,7 @@ public class WalletUserR2dbcRepository implements WalletUserRepository {
     @Override
     public Mono<WalletUser> save(WalletUser user) {
         return springRepository.existsById(user.getId())
-                .flatMap(exists -> exists
+                .flatMap(exists -> Boolean.TRUE.equals(exists)
                         ? springRepository.save(UserMapper.toEntity(user)).map(UserMapper::toDomain)
                         : springRepository.insertWithEmail(user.getId(), user.getEmail(),
                                         user.getWebauthnUserHandle(), user.getCreatedAt(), user.getUpdatedAt(),

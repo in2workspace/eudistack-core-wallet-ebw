@@ -22,7 +22,7 @@ class UserPasskeyLockTest {
     @Test
     void lockUntilFor_accountThatHadPasskeys_isSevenDaysLater() {
         assertThat(UserPasskey.lockUntilFor(true, NOW)).isEqualTo(Instant.parse("2026-12-24T10:00:00Z"));
-        assertThat(UserPasskey.LOCK_DURATION).isEqualTo(Duration.ofDays(7));
+        assertThat(UserPasskey.LOCK_DURATION).hasDays(7);
     }
 
     @Test

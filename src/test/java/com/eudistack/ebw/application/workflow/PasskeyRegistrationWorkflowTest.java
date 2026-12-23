@@ -191,7 +191,7 @@ class PasskeyRegistrationWorkflowTest {
         verify(passkeyRepository).insert(stored.capture());
         assertThat(stored.getValue().getLockedUntil())
                 .isBetween(before.plus(UserPasskey.LOCK_DURATION), Instant.now().plus(UserPasskey.LOCK_DURATION));
-        assertThat(UserPasskey.LOCK_DURATION).isEqualTo(java.time.Duration.ofDays(7));
+        assertThat(UserPasskey.LOCK_DURATION).hasDays(7);
         verify(authTokenService, never()).markFirstPasskey(any());
     }
 
