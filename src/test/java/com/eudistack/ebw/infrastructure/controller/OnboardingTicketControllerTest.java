@@ -165,7 +165,7 @@ class OnboardingTicketControllerTest {
     void create_withoutAuthenticatedSystem_answers500AndNeverCreatesATicket() {
         // Arrange
         var unauthenticated = WebTestClient
-                .bindToController(new OnboardingTicketController(workflow, statusWorkflow, withdrawWorkflow))
+                .bindToController(new OnboardingTicketController(workflow, statusWorkflow, withdrawWorkflow, emailCheckWorkflow))
                 .controllerAdvice(new AuthProblemExceptionHandler(mock(RefreshCookies.class)))
                 .build();
 
@@ -180,7 +180,7 @@ class OnboardingTicketControllerTest {
     void statusAndWithdraw_withoutAuthenticatedSystem_answer500AndNeverCallTheWorkflows() {
         // Arrange
         var unauthenticated = WebTestClient
-                .bindToController(new OnboardingTicketController(workflow, statusWorkflow, withdrawWorkflow))
+                .bindToController(new OnboardingTicketController(workflow, statusWorkflow, withdrawWorkflow, emailCheckWorkflow))
                 .controllerAdvice(new AuthProblemExceptionHandler(mock(RefreshCookies.class)))
                 .build();
 
